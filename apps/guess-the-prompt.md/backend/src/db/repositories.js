@@ -464,6 +464,19 @@ function getVoteByPlayer(sessionId, playerId) {
   );
 }
 
+function getVotesBySessionId(sessionId) {
+  const db = getDatabase();
+  return db
+    .prepare(
+      `
+        SELECT * FROM votes
+        WHERE session_id = ?
+        ORDER BY updated_at ASC
+      `
+    )
+    .all(sessionId);
+}
+
 function createGenerationArtifact({
   sessionId,
   puzzleRunId = null,
@@ -529,6 +542,7 @@ module.exports = {
   upsertVoteA,
   upsertVoteB,
   getVoteByPlayer,
+  getVotesBySessionId,
   createGenerationArtifact,
   getGenerationArtifactById
 };

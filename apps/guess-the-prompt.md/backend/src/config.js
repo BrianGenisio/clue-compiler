@@ -38,6 +38,8 @@ const factBlocklistTerms = (process.env.FACT_BLOCKLIST_TERMS || "slur-placeholde
   .split(",")
   .map((term) => term.trim().toLowerCase())
   .filter(Boolean);
+const voteScoringEnabled = process.env.VOTE_SCORING_ENABLED === "true";
+const voteScoringStrictPuzzleB = process.env.VOTE_SCORING_STRICT_PUZZLE_B !== "false";
 
 if (env === "production" && !playerTokenSecret) {
   throw new Error("PLAYER_TOKEN_SECRET is required in production.");
@@ -66,6 +68,8 @@ module.exports = {
   openaiApiKey,
   openaiModel,
   factNormalizationEnabled,
-  factBlocklistTerms
+  factBlocklistTerms,
+  voteScoringEnabled,
+  voteScoringStrictPuzzleB
 };
 

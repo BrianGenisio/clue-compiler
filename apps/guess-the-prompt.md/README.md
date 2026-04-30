@@ -101,3 +101,20 @@ Fact submission now includes:
   - Stores `fact_*_raw` + `fact_*_display`
   - Uses normalized display text in generation fields
 
+## Voting (Step 6)
+
+Endpoints:
+
+- `POST /sessions/:id/votes/a` — body `{ "choice": "A"|"B"|"C"|"D" }` (player token; only in `PUZZLE_A`)
+- `POST /sessions/:id/votes/b` — body `{ "player_ids": [uuid, uuid, uuid] }` (player token; only in `PUZZLE_B`; ids must be in the locked contributor pool)
+- `GET /sessions/:id/votes/summary` — facilitator token; returns A–D histogram, top B-vote combinations, and participation counts
+
+Votes are idempotent per player: updating the same field overwrites the previous value for that phase.
+
+Optional scoring (off by default):
+
+- Set `VOTE_SCORING_ENABLED=true` to include a `scoring` object on `GET /sessions/:id/votes/summary`.
+- **Puzzle A:** plurality vote vs `real_label`; if they match, +1 point to each player who voted for the winning letter. Plurality ties break toward **A**, then **B**, **C**, **D**.
+- **Puzzle B:** default **strict** (`VOTE_SCORING_STRICT_PUZZLE_B=true`, or unset): 3 points for an exact match to the secret contributor set, 0 otherwise; any pick outside the secret set scores 0.
+- Set `VOTE_SCORING_STRICT_PUZZLE_B=false` for partial credit: 1 point per correct name, only when every pick is a secret contributor (still 0 if any pick is outside the secret set).
+

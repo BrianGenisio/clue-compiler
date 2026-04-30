@@ -12,7 +12,10 @@ const {
   getSessionPoolBySessionId,
   getPlayersBySessionId,
   getPlayersByIds,
-  getPuzzleRunBySessionId
+  getPuzzleRunBySessionId,
+  upsertVoteA,
+  upsertVoteB,
+  getVotesBySessionId
 } = require("../db/repositories");
 const { signToken, verifyToken, extractBearerToken } = require("../auth/token");
 const { buildPoolSelection } = require("../domain/poolSelection");
@@ -26,6 +29,8 @@ const {
   normalizeFactForDisplay,
   normalizeWhitespace
 } = require("../services/factSafety");
+const { buildVoteSummary } = require("../services/voteSummary");
+const { buildVoteScoringOptional } = require("../services/voteScoring");
 
 const router = express.Router();
 
@@ -86,6 +91,12 @@ function ensurePlayer(req, res, sessionId) {
   }
 
   return payload;
+}
+
+function getPoolPlayerIdSet(sessionId) {
+  const pool = getSessionPoolBySessionId(sessionId);
+  const ids = parseJson(pool?.pool_player_ids, []);
+  return new Set(ids);
 }
 
 function makeSessionCode() {
@@ -380,6 +391,129 @@ router.post("/sessions/:id/advance", (req, res) => {
   } catch (error) {
     return makeErrorResponse(res, 409, error.message);
   }
+});
+
+router.post("/sessions/:id/votes/a", (req, res) => {
+  const sessionId = req.params.id;
+  const auth = ensurePlayer(req, res, sessionId);
+  if (!auth) {
+    return;
+  }
+
+  const session = getSessionById(sessionId);
+  if (!session) {
+    return makeErrorResponse(res, 404, "Session not found.");
+  }
+
+  if (session.state !== "PUZZLE_A") {
+    return makeErrorResponse(res, 409, "Votes for puzzle A are only accepted during PUZZLE_A.");
+  }
+
+  const choice = req.body?.choice;
+  try {
+    const vote = upsertVoteA({
+      sessionId,
+      playerId: auth.playerId,
+      choice
+    });
+
+    return res.json({
+      session_id: sessionId,
+      puzzle_a_choice: vote.puzzle_a_choice,
+      updated_at: vote.updated_at
+    });
+  } catch (error) {
+    return makeErrorResponse(res, 400, error.message);
+  }
+});
+
+router.post("/sessions/:id/votes/b", (req, res) => {
+  const sessionId = req.params.id;
+  const auth = ensurePlayer(req, res, sessionId);
+  if (!auth) {
+    return;
+  }
+
+  const session = getSessionById(sessionId);
+  if (!session) {
+    return makeErrorResponse(res, 404, "Session not found.");
+  }
+
+  if (session.state !== "PUZZLE_B") {
+    return makeErrorResponse(res, 409, "Votes for puzzle B are only accepted during PUZZLE_B.");
+  }
+
+  const poolSet = getPoolPlayerIdSet(sessionId);
+  if (poolSet.size === 0) {
+    return makeErrorResponse(res, 409, "Contributor pool is not available for this session.");
+  }
+
+  const playerIds = req.body?.player_ids;
+  if (!Array.isArray(playerIds)) {
+    return makeErrorResponse(res, 400, "player_ids must be an array of exactly three UUIDs.");
+  }
+
+  for (const id of playerIds) {
+    if (typeof id !== "string" || !poolSet.has(id)) {
+      return makeErrorResponse(
+        res,
+        400,
+        "Each player id must belong to the session contributor pool."
+      );
+    }
+  }
+
+  try {
+    const vote = upsertVoteB({
+      sessionId,
+      playerId: auth.playerId,
+      playerIds
+    });
+
+    return res.json({
+      session_id: sessionId,
+      puzzle_b_choices: parseJson(vote.puzzle_b_choices, []),
+      updated_at: vote.updated_at
+    });
+  } catch (error) {
+    return makeErrorResponse(res, 400, error.message);
+  }
+});
+
+router.get("/sessions/:id/votes/summary", (req, res) => {
+  const sessionId = req.params.id;
+  const auth = ensureFacilitator(req, res, sessionId);
+  if (!auth) {
+    return;
+  }
+
+  const session = getSessionById(sessionId);
+  if (!session) {
+    return makeErrorResponse(res, 404, "Session not found.");
+  }
+
+  const allPlayers = getPlayersBySessionId(sessionId);
+  const votes = getVotesBySessionId(sessionId);
+  const summary = buildVoteSummary(votes, allPlayers.length);
+  const puzzleRun = getPuzzleRunBySessionId(sessionId);
+
+  let scoring = { enabled: false };
+  if (config.voteScoringEnabled) {
+    scoring = buildVoteScoringOptional({
+      votes,
+      allPlayers,
+      puzzleRun,
+      puzzleAHistogram: summary.puzzle_a_histogram,
+      strictPuzzleB: config.voteScoringStrictPuzzleB
+    });
+  }
+
+  return res.json({
+    session_id: session.id,
+    state: session.state,
+    ...summary,
+    scoring
+  });
 });
 
 router.get("/sessions/:id", (req, res) => {
