@@ -1,5 +1,5 @@
 /**
- * Clue Compiler — client router (facilitator projector + minimal join for QR).
+ * Clue Compiler — client router (facilitator projector + player phone UI).
  * Generation policy: facilitator taps **Generate** after lock (not automatic). See README.
  */
 
@@ -8,9 +8,29 @@ const PLAYER_PREFIX = "gtp_player_";
 const PHASE_TIMER_SECONDS = 300;
 
 let pollTimer = null;
+let playerPollTimer = null;
 let phaseTimerInterval = null;
 let lastSessionState = null;
 let phaseDeadline = null;
+/** Set when the last player poll produced a full re-render; used to skip redundant polls (same DOM wipe steals focus / draft text). */
+let lastPlayerPollSignature = null;
+
+function getPlayerPollSignature(data) {
+  const paras = data.puzzle?.paragraphs;
+  const puzzleReady = Boolean(paras && paras.A != null);
+  return `${data.state}|${puzzleReady ? "p" : "n"}`;
+}
+
+function normalizeSessionState(raw) {
+  if (raw == null || typeof raw !== "string") {
+    return "";
+  }
+  return raw.trim();
+}
+
+function hasGenerationFailure(err) {
+  return Boolean(err && typeof err.message === "string" && err.message.trim().length > 0);
+}
 
 function escapeHtml(text) {
   if (text == null) {
@@ -68,7 +88,7 @@ async function api(path, { method = "GET", token = null, body = null } = {}) {
   if (body != null) {
     init.body = typeof body === "string" ? body : JSON.stringify(body);
   }
-  const response = await fetch(path, init);
+  const response = await fetch(path, { ...init, cache: "no-store" });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const message = data.error || response.statusText || "Request failed";
@@ -82,6 +102,14 @@ function stopPoll() {
     clearInterval(pollTimer);
     pollTimer = null;
   }
+}
+
+function stopPlayerPoll() {
+  if (playerPollTimer) {
+    clearInterval(playerPollTimer);
+    playerPollTimer = null;
+  }
+  lastPlayerPollSignature = null;
 }
 
 function stopPhaseTimer() {
@@ -130,7 +158,7 @@ function maybeStartPhaseTimer(state) {
 
 function joinUrlForSession(sessionId) {
   const base = `${window.location.origin}${window.location.pathname}`;
-  return `${base}#/join/${sessionId}`;
+  return `${base}#/play/${sessionId}`;
 }
 
 function qrDataUrl(sessionId) {
@@ -157,15 +185,28 @@ function render(html) {
 
 function route() {
   stopPoll();
+  stopPlayerPoll();
   stopPhaseTimer();
   lastSessionState = null;
 
   const hash = window.location.hash.slice(1) || "/";
   const joinMatch = hash.match(/^\/join\/([^/?#]+)/);
   const projectorMatch = hash.match(/^\/p\/([^/?#]+)/);
+  const playMatch = hash.match(/^\/play\/([^/?#]+)/);
+  const playEntry = hash === "/play" || hash === "/play/";
 
   if (joinMatch) {
-    renderJoin(joinMatch[1]);
+    window.location.replace(`${window.location.pathname}#/play/${joinMatch[1]}`);
+    return;
+  }
+
+  if (playEntry) {
+    renderPlayerCodeEntry();
+    return;
+  }
+
+  if (playMatch) {
+    renderPlayerSession(playMatch[1]);
     return;
   }
 
@@ -182,7 +223,10 @@ function renderHome() {
     <div class="landing">
       <h1>Clue Compiler</h1>
       <p class="lead">Facilitator projector for <strong>Guess the Prompt</strong>. Start a session, share the join link or QR, then drive phases from this screen.</p>
-      <button type="button" class="btn btn-primary" id="btn-create">Create session</button>
+      <div style="display:flex;flex-wrap:wrap;gap:0.75rem;align-items:center;">
+        <button type="button" class="btn btn-primary" id="btn-create">Create session</button>
+        <a class="btn btn-ghost" href="#/play">Join as player</a>
+      </div>
       <p class="lead" style="margin-top:2rem;font-size:0.9rem;">Health: <span id="health">…</span></p>
     </div>
   `);
@@ -230,8 +274,8 @@ async function renderProjector(sessionId) {
   async function load() {
     try {
       const data = await api(`/sessions/${sessionId}`, { token });
-      maybeStartPhaseTimer(data.state);
-      renderProjectorShell(sessionId, data, token, stored.code);
+      maybeStartPhaseTimer(normalizeSessionState(data.state));
+      renderProjectorShell(sessionId, data, token, stored.code, load);
     } catch (e) {
       render(`
         <div class="landing">
@@ -247,10 +291,12 @@ async function renderProjector(sessionId) {
   pollTimer = setInterval(load, 2000);
 }
 
-function renderProjectorShell(sessionId, data, token, codeHint) {
+function renderProjectorShell(sessionId, data, token, codeHint, reloadSession) {
   const code = data.code || codeHint || "······";
   const joinUrl = joinUrlForSession(sessionId);
-  const state = data.state;
+  const state = normalizeSessionState(data.state);
+  const genErr = data.generation_error;
+  const genFailed = hasGenerationFailure(genErr);
 
   const voteSidebar =
     data.vote_tallies != null
@@ -264,13 +310,26 @@ function renderProjectorShell(sessionId, data, token, codeHint) {
 
   const main = renderPhaseMain(sessionId, data, token);
 
+  const inFlight = data.generation_in_flight;
+  const headerGenerate =
+    state === "LOCKED"
+      ? genFailed && !inFlight
+        ? `<button type="button" class="btn btn-primary" id="btn-retry-gen-header">Retry generation</button>`
+        : `<button type="button" class="btn btn-primary" id="btn-generate-header" ${
+            inFlight || genFailed ? "disabled" : ""
+          }">${inFlight ? "Generating…" : "Generate puzzle"}</button>`
+      : state === "GENERATING"
+        ? `<span class="header-gen-hint" role="status">Generating puzzle…</span>`
+        : "";
+
   render(`
     <div class="projector">
       <header class="projector-header">
         <div class="brand">Clue Compiler — projector</div>
         <div class="session-meta">
           <span>Code <span class="session-code">${escapeHtml(code)}</span></span>
-          <span class="state-pill">${escapeHtml(state)}</span>
+          <span class="state-pill">${escapeHtml(state || String(data.state ?? ""))}</span>
+          ${headerGenerate}
           <button type="button" class="btn btn-ghost" id="btn-copy-url">Copy join URL</button>
         </div>
       </header>
@@ -286,7 +345,7 @@ function renderProjectorShell(sessionId, data, token, codeHint) {
     await copyText(joinUrl);
   });
 
-  wirePhaseActions(sessionId, data, token);
+  wirePhaseActions(sessionId, data, token, reloadSession);
 }
 
 function renderVoteSidebar(tallies) {
@@ -330,7 +389,7 @@ function renderVoteSidebar(tallies) {
 }
 
 function renderPhaseMain(sessionId, data, token) {
-  const state = data.state;
+  const state = normalizeSessionState(data.state);
   const minLock = data.minimum_players_to_lock ?? 4;
 
   if (state === "LOBBY") {
@@ -402,6 +461,11 @@ function renderLobby(sessionId, data, minLock) {
           </button>
           ${canLock ? "" : `<span style="color:var(--muted);font-size:0.9rem;">Need at least ${minLock} submitted players to lock.</span>`}
         </div>
+        ${
+          canLock
+            ? `<p class="advance-hint" style="margin-top:0.75rem;">The room is not locked until you confirm in the dialog. After lock, <strong>Generate puzzle</strong> appears in the header and in the locked panel.</p>`
+            : ""
+        }
       </section>
     </div>
     <div id="lock-modal-root"></div>
@@ -410,9 +474,10 @@ function renderLobby(sessionId, data, minLock) {
 
 function renderLocked(sessionId, data) {
   const err = data.generation_error;
+  const failed = hasGenerationFailure(err);
   const inFlight = data.generation_in_flight;
 
-  const fallback = err
+  const fallback = failed
     ? `
     <div class="fallback-panel">
       <h3>Generation needs a retry</h3>
@@ -431,10 +496,10 @@ function renderLocked(sessionId, data) {
       <h2>Locked</h2>
       <p style="color:var(--muted);">Intake is closed. Pool size: <strong>${data.pool_size ?? "—"}</strong></p>
       <div class="actions-row">
-        <button type="button" class="btn btn-primary" id="btn-generate" ${inFlight || err ? "disabled" : ""}>
+        <button type="button" class="btn btn-primary" id="btn-generate" ${inFlight || failed ? "disabled" : ""}>
           ${inFlight ? "Generating…" : "Generate puzzle"}
         </button>
-        ${err && !inFlight ? "" : `<p class="advance-hint" style="margin:0;">Generation runs on button press (not automatic).</p>`}
+        ${failed && !inFlight ? "" : `<p class="advance-hint" style="margin:0;">Generation runs on button press (not automatic).</p>`}
       </div>
     </section>
   `;
@@ -573,8 +638,12 @@ function renderDone() {
   `;
 }
 
-function wirePhaseActions(sessionId, data, token) {
-  const state = data.state;
+function wirePhaseActions(sessionId, data, token, reloadSession) {
+  async function refreshAfterMutation() {
+    if (typeof reloadSession === "function") {
+      await reloadSession();
+    }
+  }
 
   $("btn-copy-join")?.addEventListener("click", async () => {
     const input = $("join-url");
@@ -589,10 +658,11 @@ function wirePhaseActions(sessionId, data, token) {
       return;
     }
     root.innerHTML = `
-      <div class="modal-overlay" id="lock-overlay" role="presentation">
-        <div class="modal-card" role="dialog" aria-labelledby="lock-title">
+      <div class="modal-overlay" id="lock-overlay" role="alertdialog" aria-modal="true" aria-labelledby="lock-title">
+        <div class="modal-card" role="document">
           <h3 id="lock-title">Lock session?</h3>
           <p>No more edits to fun facts after this. Players stay joined for voting later.</p>
+          <p class="modal-note">Use <strong>Lock</strong> to continue, or <strong>Cancel</strong> to stay in the lobby. Clicking outside this box does not lock the room.</p>
           <div class="modal-actions">
             <button type="button" class="btn btn-ghost" id="lock-cancel">Cancel</button>
             <button type="button" class="btn btn-danger" id="lock-confirm">Lock</button>
@@ -604,78 +674,523 @@ function wirePhaseActions(sessionId, data, token) {
       root.innerHTML = "";
     };
     $("lock-cancel")?.addEventListener("click", close);
-    $("lock-overlay")?.addEventListener("click", (e) => {
-      if (e.target.id === "lock-overlay") {
-        close();
-      }
-    });
     $("lock-confirm")?.addEventListener("click", async () => {
       try {
         await api(`/sessions/${sessionId}/lock`, { method: "POST", token });
         close();
+        await refreshAfterMutation();
       } catch (e) {
         alert(e.message);
       }
     });
   });
 
-  $("btn-generate")?.addEventListener("click", async () => {
-    try {
-      await api(`/sessions/${sessionId}/generate`, { method: "POST", token });
-    } catch (e) {
-      alert(e.message);
-    }
-  });
+  const wireGenerate = (id) => {
+    $(id)?.addEventListener("click", async () => {
+      try {
+        await api(`/sessions/${sessionId}/generate`, { method: "POST", token });
+        await refreshAfterMutation();
+      } catch (e) {
+        alert(e.message);
+      }
+    });
+  };
 
-  $("btn-retry-gen")?.addEventListener("click", async () => {
-    try {
-      await api(`/sessions/${sessionId}/generate`, { method: "POST", token });
-    } catch (e) {
-      alert(e.message);
-    }
-  });
+  wireGenerate("btn-generate");
+  wireGenerate("btn-generate-header");
+
+  const wireRetryGen = (id) => {
+    $(id)?.addEventListener("click", async () => {
+      try {
+        await api(`/sessions/${sessionId}/generate`, { method: "POST", token });
+        await refreshAfterMutation();
+      } catch (e) {
+        alert(e.message);
+      }
+    });
+  };
+
+  wireRetryGen("btn-retry-gen");
+  wireRetryGen("btn-retry-gen-header");
 
   $("btn-advance")?.addEventListener("click", async () => {
     try {
       await api(`/sessions/${sessionId}/advance`, { method: "POST", token });
+      await refreshAfterMutation();
     } catch (e) {
       alert(e.message);
     }
   });
 }
 
-async function renderJoin(sessionId) {
-  const stored = getStoredPlayer(sessionId);
+async function patchPlayerFacts(sessionId, token, body) {
+  const response = await fetch(`/sessions/${sessionId}/players/me`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`
+    },
+    body: JSON.stringify(body),
+    cache: "no-store"
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const err = new Error(data.error || "Could not save facts");
+    err.field_errors = data.field_errors;
+    throw err;
+  }
+  return data;
+}
 
+function renderPlayerCodeEntry() {
   render(`
-    <div class="join-page">
-      <h1>Join session</h1>
-      <p style="color:var(--muted);font-size:0.95rem;">Session <code>${escapeHtml(sessionId.slice(0, 8))}…</code></p>
-      <label for="display-name">Display name (optional)</label>
-      <input id="display-name" type="text" maxlength="80" placeholder="Sam" autocomplete="nickname" />
-      <button type="button" class="btn btn-primary" id="btn-join">Join</button>
-      <div id="join-feedback" class="join-status" style="display:none;"></div>
-      ${stored ? `<p class="join-status">Already joined as player <code>${escapeHtml(stored.playerId.slice(0, 8))}…</code>. Step 8 adds facts &amp; voting UI.</p>` : ""}
-      <p style="margin-top:1.5rem;font-size:0.9rem;"><a href="#/">Facilitator home</a></p>
+    <div class="player-shell">
+      <header class="player-header">
+        <a href="#/" class="player-back">← Home</a>
+        <span class="player-brand">Join a session</span>
+      </header>
+      <main class="player-main">
+        <label class="player-label" for="join-code">Session code</label>
+        <input id="join-code" class="player-input touch-target" type="text" maxlength="12" autocomplete="off" autocapitalize="characters" placeholder="e.g. ABC123" />
+        <p id="lookup-error" class="player-error" role="alert" style="display:none;"></p>
+        <button type="button" class="btn btn-primary touch-target" id="btn-lookup">Continue</button>
+        <p class="player-hint">Ask the facilitator for the room code, or open the link from the QR.</p>
+      </main>
     </div>
   `);
 
-  $("btn-join")?.addEventListener("click", async () => {
+  $("btn-lookup")?.addEventListener("click", async () => {
+    const raw = $("join-code")?.value?.trim().toUpperCase().replace(/\s+/g, "") || "";
+    const errEl = $("lookup-error");
+    if (errEl) {
+      errEl.style.display = "none";
+    }
+    if (raw.length < 4) {
+      if (errEl) {
+        errEl.textContent = "Enter the join code.";
+        errEl.style.display = "block";
+      }
+      return;
+    }
+    try {
+      const data = await api(`/sessions/lookup?code=${encodeURIComponent(raw)}`);
+      window.location.hash = `#/play/${data.session_id}`;
+    } catch (e) {
+      if (errEl) {
+        errEl.textContent = e.message;
+        errEl.style.display = "block";
+      }
+    }
+  });
+}
+
+async function renderPlayerSession(sessionId) {
+  const stored = getStoredPlayer(sessionId);
+  if (!stored?.token) {
+    renderPlayerJoinForm(sessionId);
+    return;
+  }
+
+  const token = stored.token;
+
+  async function load() {
+    try {
+      const data = await api(`/sessions/${sessionId}/player`, { token });
+      const sig = getPlayerPollSignature(data);
+      if (lastPlayerPollSignature !== null && sig === lastPlayerPollSignature) {
+        return;
+      }
+      lastPlayerPollSignature = sig;
+      renderPlayerShell(sessionId, data, token);
+    } catch (e) {
+      lastPlayerPollSignature = null;
+      render(`
+        <div class="player-shell">
+          <p class="player-error">${escapeHtml(e.message)}</p>
+          <p><a href="#/play">Try again</a></p>
+        </div>
+      `);
+    }
+  }
+
+  await load();
+  playerPollTimer = setInterval(load, 2500);
+}
+
+function renderPlayerJoinForm(sessionId) {
+  render(`
+    <div class="player-shell">
+      <header class="player-header">
+        <a href="#/play" class="player-back">← Code entry</a>
+        <span class="player-brand">Join</span>
+      </header>
+      <main class="player-main">
+        <p class="player-hint">Session <code>${escapeHtml(sessionId.slice(0, 8))}…</code></p>
+        <label class="player-label" for="display-name">Display name <span class="optional">(optional)</span></label>
+        <input id="display-name" class="player-input touch-target" type="text" maxlength="80" placeholder="Sam" autocomplete="nickname" />
+        <button type="button" class="btn btn-primary touch-target" id="btn-player-join">Join session</button>
+        <p id="join-err" class="player-error" style="display:none;" role="alert"></p>
+      </main>
+    </div>
+  `);
+
+  $("btn-player-join")?.addEventListener("click", async () => {
     const name = $("display-name")?.value?.trim() || null;
+    const errEl = $("join-err");
+    if (errEl) {
+      errEl.style.display = "none";
+    }
     try {
       const data = await api(`/sessions/${sessionId}/join`, {
         method: "POST",
         body: { display_name: name }
       });
       setStoredPlayer(sessionId, data.player_id, data.player_token);
-      const fb = $("join-feedback");
-      if (fb) {
-        fb.style.display = "block";
-        fb.textContent = "Joined. Player token saved in this browser. Full phone UI (facts, votes) ships in Step 8.";
+      stopPlayerPoll();
+      await renderPlayerSession(sessionId);
+    } catch (e) {
+      if (errEl) {
+        errEl.textContent = e.message;
+        errEl.style.display = "block";
+      }
+    }
+  });
+}
+
+function renderPlayerShell(sessionId, data, token) {
+  const state = data.state;
+  const main =
+    state === "LOBBY"
+      ? renderPlayerLobby(data)
+      : state === "LOCKED" || state === "GENERATING"
+        ? renderPlayerWaitAfterLock(data)
+        : state === "PUZZLE_A"
+          ? renderPlayerPuzzleA(data)
+          : state === "PUZZLE_B"
+            ? renderPlayerPuzzleB(data)
+            : state === "REVEAL"
+              ? renderPlayerReveal(data)
+              : state === "DONE"
+                ? renderPlayerDone()
+                : `<p class="player-hint">State: ${escapeHtml(state)}</p>`;
+
+  render(`
+    <div class="player-shell">
+      <header class="player-header">
+        <span class="player-brand">Clue Compiler</span>
+        <span class="state-pill player-state-pill">${escapeHtml(state)}</span>
+      </header>
+      <main class="player-main">${main}</main>
+    </div>
+  `);
+
+  wirePlayerHandlers(sessionId, data, token);
+}
+
+function renderPlayerLobby(data) {
+  const me = data.me;
+  const fa = me?.facts?.fact_a ?? "";
+  const fb = me?.facts?.fact_b ?? "";
+  const fc = me?.facts?.fact_c ?? "";
+
+  return `
+    <h1 class="player-title">Your three facts</h1>
+    <p class="player-hint">Max 80 characters each. You can edit until the facilitator locks the room.</p>
+    <div class="fact-field">
+      <label for="fact-a">Something true that <em>sounds</em> fake</label>
+      <textarea id="fact-a" class="player-textarea touch-target" maxlength="80" rows="2">${escapeHtml(fa)}</textarea>
+      <span class="char-count" data-for="fact-a">0 / 80</span>
+      <p id="err-fact-a" class="field-error" role="alert"></p>
+    </div>
+    <div class="fact-field">
+      <label for="fact-b">A weird skill, hobby, or habit</label>
+      <textarea id="fact-b" class="player-textarea touch-target" maxlength="80" rows="2">${escapeHtml(fb)}</textarea>
+      <span class="char-count" data-for="fact-b">0 / 80</span>
+      <p id="err-fact-b" class="field-error" role="alert"></p>
+    </div>
+    <div class="fact-field">
+      <label for="fact-c">A place, food, or &quot;almost happened&quot; story</label>
+      <textarea id="fact-c" class="player-textarea touch-target" maxlength="80" rows="2">${escapeHtml(fc)}</textarea>
+      <span class="char-count" data-for="fact-c">0 / 80</span>
+      <p id="err-fact-c" class="field-error" role="alert"></p>
+    </div>
+    <p id="facts-save-status" class="player-save-status" aria-live="polite"></p>
+    <button type="button" class="btn btn-primary touch-target" id="btn-save-facts">Save facts</button>
+  `;
+}
+
+function renderPlayerWaitAfterLock(data) {
+  const me = data.me;
+  const facts = me?.facts;
+  const hasFacts = facts?.fact_a && facts?.fact_b && facts?.fact_c;
+
+  if (data.state === "GENERATING") {
+    return `
+      <div class="player-wait-gen">
+        <div class="spinner" aria-hidden="true"></div>
+        <p class="player-gen-copy">Hang tight — the room is compiling clues. This usually takes under a minute.</p>
+        <p class="player-hint">You can keep this tab open; voting starts when the facilitator advances.</p>
+      </div>
+    `;
+  }
+
+  return `
+    <h1 class="player-title">Intake is closed</h1>
+    <p class="player-hint">Thanks for your facts. Wait for the facilitator to open the puzzles on the big screen.</p>
+    ${
+      hasFacts
+        ? `<section class="player-readonly-facts">
+        <p><strong>Your fact A:</strong> ${escapeHtml(facts.fact_a)}</p>
+        <p><strong>Your fact B:</strong> ${escapeHtml(facts.fact_b)}</p>
+        <p><strong>Your fact C:</strong> ${escapeHtml(facts.fact_c)}</p>
+      </section>`
+        : ""
+    }
+  `;
+}
+
+function renderPlayerPuzzleA(data) {
+  const p = data.puzzle?.paragraphs;
+  const selected = data.my_votes?.puzzle_a || null;
+  if (!p) {
+    return '<p class="player-hint">Puzzle loading…</p>';
+  }
+
+  const letters = ["A", "B", "C", "D"];
+  const buttons = letters
+    .map((letter) => {
+      const isOn = selected === letter ? " is-selected" : "";
+      return `<button type="button" class="vote-letter touch-target${isOn}" data-choice="${letter}" aria-pressed="${selected === letter}">${letter}</button>`;
+    })
+    .join("");
+
+  const cards = letters
+    .map(
+      (label) => `
+    <div class="player-para">
+      <span class="player-para-label">${label}</span>
+      <p>${escapeHtml(p[label])}</p>
+    </div>
+  `
+    )
+    .join("");
+
+  return `
+    <h1 class="player-title">Which paragraph is the real composite?</h1>
+    <p class="player-hint">Tap a letter. You can change your vote until the facilitator advances.</p>
+    <div class="vote-letter-row" role="group" aria-label="Choose A B C or D">${buttons}</div>
+    <p id="vote-a-status" class="player-save-status" aria-live="polite"></p>
+    <div class="player-para-list">${cards}</div>
+  `;
+}
+
+function renderPlayerPuzzleB(data) {
+  const p = data.puzzle?.paragraphs;
+  const choices = data.puzzle?.player_choices || [];
+  const selected = new Set(data.my_votes?.puzzle_b || []);
+
+  if (!p || choices.length === 0) {
+    return '<p class="player-hint">Puzzle loading…</p>';
+  }
+
+  const roster = choices
+    .map((c) => {
+      const on = selected.has(c.player_id) ? " is-selected" : "";
+      return `<button type="button" class="roster-pick touch-target${on}" data-player-id="${escapeHtml(c.player_id)}" aria-pressed="${selected.has(c.player_id)}">${escapeHtml(c.display_name)}</button>`;
+    })
+    .join("");
+
+  const paras = ["A", "B", "C", "D"]
+    .map(
+      (label) => `
+    <div class="player-para subtle">
+      <span class="player-para-label">${label}</span>
+      <p>${escapeHtml(p[label])}</p>
+    </div>
+  `
+    )
+    .join("");
+
+  return `
+    <h1 class="player-title">Pick three contributors</h1>
+    <p class="player-hint">Select exactly three names. Tap again to deselect. You can change until the facilitator advances.</p>
+    <p class="pick-count" id="pick-count">${selected.size} / 3 selected</p>
+    <div class="roster-pick-grid" role="group" aria-label="Pick three players">${roster}</div>
+    <p id="vote-b-status" class="player-save-status" aria-live="polite"></p>
+    <details class="player-details">
+      <summary>Paragraphs (reference)</summary>
+      <div class="player-para-list">${paras}</div>
+    </details>
+  `;
+}
+
+function renderPlayerReveal(data) {
+  const rev = data.reveal;
+  const puzzle = data.puzzle?.paragraphs;
+  if (!rev || !puzzle) {
+    return "<p>Reveal loading…</p>";
+  }
+
+  const realText = puzzle[rev.real_label] || "";
+
+  return `
+    <h1 class="player-title">Reveal</h1>
+    <p class="reveal-big">${escapeHtml(rev.real_label)} was the real paragraph.</p>
+    <p class="player-para">${escapeHtml(realText)}</p>
+    <p class="player-hint">The three secret contributors were chosen by the server before generation — see the projector for the full breakdown.</p>
+  `;
+}
+
+function renderPlayerDone() {
+  return `
+    <h1 class="player-title">Thanks for playing</h1>
+    <p class="player-hint">You can close this tab.</p>
+    <p><a class="btn touch-target" href="#/play">Join another session</a></p>
+  `;
+}
+
+function wirePlayerHandlers(sessionId, data, token) {
+  ["fact-a", "fact-b", "fact-c"].forEach((id) => {
+    const el = $(id);
+    if (!el) {
+      return;
+    }
+    const updateCount = () => {
+      const count = el.value.length;
+      const label = document.querySelector(`.char-count[data-for="${id}"]`);
+      if (label) {
+        label.textContent = `${count} / 80`;
+      }
+    };
+    el.addEventListener("input", updateCount);
+    updateCount();
+  });
+
+  $("btn-save-facts")?.addEventListener("click", async () => {
+    const status = $("facts-save-status");
+    const clearFieldErrors = () => {
+      ["a", "b", "c"].forEach((k) => {
+        const p = $(`err-fact-${k}`);
+        if (p) {
+          p.textContent = "";
+        }
+      });
+    };
+    clearFieldErrors();
+    if (status) {
+      status.textContent = "Saving…";
+    }
+    try {
+      await patchPlayerFacts(sessionId, token, {
+        fact_a: $("fact-a")?.value ?? "",
+        fact_b: $("fact-b")?.value ?? "",
+        fact_c: $("fact-c")?.value ?? ""
+      });
+      if (status) {
+        status.textContent = "Saved.";
       }
     } catch (e) {
-      alert(e.message);
+      if (status) {
+        status.textContent = "";
+      }
+      const fe = e.field_errors || {};
+      if (fe.fact_a) {
+        const p = $("err-fact-a");
+        if (p) {
+          p.textContent = fe.fact_a;
+        }
+      }
+      if (fe.fact_b) {
+        const p = $("err-fact-b");
+        if (p) {
+          p.textContent = fe.fact_b;
+        }
+      }
+      if (fe.fact_c) {
+        const p = $("err-fact-c");
+        if (p) {
+          p.textContent = fe.fact_c;
+        }
+      }
+      if (!fe.fact_a && !fe.fact_b && !fe.fact_c) {
+        alert(e.message);
+      }
     }
+  });
+
+  document.querySelectorAll(".vote-letter").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const choice = btn.getAttribute("data-choice");
+      const status = $("vote-a-status");
+      if (status) {
+        status.textContent = "Submitting…";
+      }
+      try {
+        await api(`/sessions/${sessionId}/votes/a`, {
+          method: "POST",
+          token,
+          body: { choice }
+        });
+        if (status) {
+          status.textContent = `Locked in: ${choice}`;
+        }
+        document.querySelectorAll(".vote-letter").forEach((b) => {
+          b.classList.toggle("is-selected", b.getAttribute("data-choice") === choice);
+          b.setAttribute("aria-pressed", b.getAttribute("data-choice") === choice);
+        });
+      } catch (e) {
+        if (status) {
+          status.textContent = "";
+        }
+        alert(e.message);
+      }
+    });
+  });
+
+  const selectedB = new Set(data.my_votes?.puzzle_b || []);
+
+  document.querySelectorAll(".roster-pick").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const pid = btn.getAttribute("data-player-id");
+      if (selectedB.has(pid)) {
+        selectedB.delete(pid);
+      } else if (selectedB.size < 3) {
+        selectedB.add(pid);
+      } else {
+        return;
+      }
+
+      btn.classList.toggle("is-selected", selectedB.has(pid));
+      btn.setAttribute("aria-pressed", selectedB.has(pid));
+      const countEl = $("pick-count");
+      if (countEl) {
+        countEl.textContent = `${selectedB.size} / 3 selected`;
+      }
+
+      if (selectedB.size !== 3) {
+        return;
+      }
+
+      const status = $("vote-b-status");
+      if (status) {
+        status.textContent = "Submitting…";
+      }
+      try {
+        await api(`/sessions/${sessionId}/votes/b`, {
+          method: "POST",
+          token,
+          body: { player_ids: [...selectedB] }
+        });
+        if (status) {
+          status.textContent = "Vote saved. You can still change until the facilitator advances.";
+        }
+      } catch (e) {
+        if (status) {
+          status.textContent = "";
+        }
+        alert(e.message);
+      }
+    });
   });
 }
 

@@ -130,7 +130,8 @@ The static app drives the full onsite projector flow (P0–P2 below). Open the a
 |-------|---------|
 | `#/` | Create session, health check |
 | `#/p/:sessionId` | Facilitator projector (polls `GET /sessions/:id` every 2s) |
-| `#/join/:sessionId` | Minimal player join (QR target; full phone UI is Step 8) |
+| `#/play` | Player: enter join code (looks up `GET /sessions/lookup`) |
+| `#/play/:sessionId` | Player session (facts, puzzles, reveal); legacy `#/join/:id` redirects here |
 
 ### P0 (ship)
 
@@ -161,4 +162,31 @@ The static app drives the full onsite projector flow (P0–P2 below). Open the a
 ### Facilitator API extras
 
 `GET /sessions/:id` includes: `minimum_players_to_lock`, `puzzle` (paragraphs; **`real_label` only in `REVEAL` / `DONE`**), `pool_roster`, `reveal` (in `REVEAL` / `DONE`), `vote_tallies` (from `PUZZLE_A` onward), `generation_error`.
+
+## Player UI (Step 8)
+
+Players open **`#/play`**, enter the **session code** (same as facilitator header), then **optional display name** and join. The browser stores a **player token** in `sessionStorage` under `gtp_player_<sessionId>`.
+
+### Routes
+
+| Route | Purpose |
+|-------|---------|
+| `#/play` | Enter join code → `GET /sessions/lookup?code=…` → redirect to `#/play/:sessionId` |
+| `#/play/:sessionId` | Join (if needed), then lobby / puzzles / reveal (polls `GET /sessions/:id/player` every ~2.5s) |
+
+### API used by the player app
+
+- `GET /sessions/lookup?code=` — resolve code to `session_id` (no auth)
+- `POST /sessions/:id/join` — `{ display_name? }` → `player_id`, `player_token`
+- `GET /sessions/:id/player` — bearer player token; `me`, `my_votes`, `puzzle`, `reveal` (when applicable)
+- `PATCH /sessions/:id/players/me` — save facts (`fact_a`, `fact_b`, `fact_c`); validation errors in `field_errors`
+- `POST /sessions/:id/votes/a` — `{ choice: "A"|…|"D" }` in `PUZZLE_A` (votes can be changed until advance)
+- `POST /sessions/:id/votes/b` — `{ player_ids: [uuid×3] }` in `PUZZLE_B`
+
+### UX (C-01–C-07)
+
+- **Lobby:** three fact fields with live character counts; **Save facts** shows server `field_errors` inline.
+- **After lock:** read-only summary if facts exist; in **`GENERATING`**, spinner + “compiling clues” copy.
+- **PUZZLE_A / B:** large tap targets; A–D letter buttons; B uses multi-select (exactly 3) from the pool roster.
+- **`#/join/:id`** redirects to **`#/play/:id`** for old QR links.
 

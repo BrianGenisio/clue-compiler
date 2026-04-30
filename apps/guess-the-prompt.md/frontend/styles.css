@@ -553,6 +553,20 @@ a {
   font-size: 0.95rem;
 }
 
+.modal-note {
+  margin: 0 0 1.25rem;
+  font-size: 0.88rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.header-gen-hint {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--warn);
+  white-space: nowrap;
+}
+
 .modal-actions {
   display: flex;
   justify-content: flex-end;
@@ -601,4 +615,280 @@ a {
   overflow: hidden;
   clip: rect(0, 0, 0, 0);
   border: 0;
+}
+
+/* Player UI (Step 8) — large tap targets, mobile-friendly */
+.player-shell {
+  max-width: 32rem;
+  margin: 0 auto;
+  min-height: 100vh;
+  padding: 0.75rem 1rem 2rem;
+  display: flex;
+  flex-direction: column;
+}
+
+.player-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.5rem 0 1rem;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 1rem;
+}
+
+.player-back {
+  color: var(--accent);
+  text-decoration: none;
+  font-size: 0.95rem;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.player-brand {
+  font-weight: 700;
+  font-size: 1rem;
+}
+
+.player-state-pill {
+  font-size: 0.75rem;
+}
+
+.player-main {
+  flex: 1;
+}
+
+.player-title {
+  font-size: 1.35rem;
+  font-weight: 700;
+  margin: 0 0 0.5rem;
+  line-height: 1.25;
+}
+
+.player-hint {
+  color: var(--muted);
+  font-size: 0.92rem;
+  line-height: 1.45;
+  margin: 0 0 1.25rem;
+}
+
+.player-label {
+  display: block;
+  font-size: 0.9rem;
+  color: var(--muted);
+  margin-bottom: 0.35rem;
+}
+
+.player-label .optional {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.touch-target {
+  min-height: 48px;
+  min-width: 48px;
+}
+
+.player-input,
+.player-textarea {
+  width: 100%;
+  padding: 0.65rem 0.75rem;
+  margin-bottom: 0.5rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 1rem;
+}
+
+.player-textarea {
+  resize: vertical;
+  min-height: 3.25rem;
+}
+
+.fact-field {
+  margin-bottom: 1.25rem;
+}
+
+.fact-field label {
+  display: block;
+  font-size: 0.92rem;
+  margin-bottom: 0.35rem;
+  color: var(--text);
+}
+
+.char-count {
+  display: block;
+  font-size: 0.8rem;
+  color: var(--muted);
+  margin-top: 0.25rem;
+}
+
+.field-error {
+  color: var(--danger);
+  font-size: 0.85rem;
+  margin: 0.35rem 0 0;
+  min-height: 1.1em;
+}
+
+.player-error {
+  color: var(--danger);
+  font-size: 0.9rem;
+  margin: 0 0 0.75rem;
+}
+
+.player-save-status {
+  font-size: 0.9rem;
+  color: var(--muted);
+  min-height: 1.25em;
+  margin: 0.5rem 0;
+}
+
+.player-readonly-facts {
+  margin-top: 1rem;
+  padding: 1rem;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 0.92rem;
+  line-height: 1.5;
+}
+
+.player-readonly-facts p {
+  margin: 0.4rem 0;
+}
+
+.player-wait-gen {
+  text-align: center;
+  padding: 1.5rem 0;
+}
+
+.spinner {
+  width: 2.5rem;
+  height: 2.5rem;
+  margin: 0 auto 1rem;
+  border: 3px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: player-spin 0.85s linear infinite;
+}
+
+@keyframes player-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.player-gen-copy {
+  font-size: 1.05rem;
+  margin: 0 0 0.75rem;
+  line-height: 1.45;
+}
+
+.vote-letter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin-bottom: 1rem;
+  justify-content: center;
+}
+
+.vote-letter {
+  flex: 1 1 calc(25% - 0.5rem);
+  max-width: 5.5rem;
+  min-height: 52px;
+  font-size: 1.35rem;
+  font-weight: 700;
+  border-radius: 12px;
+  border: 2px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.vote-letter.is-selected {
+  border-color: var(--accent);
+  background: #223044;
+  box-shadow: 0 0 0 2px rgba(91, 159, 212, 0.35);
+}
+
+.player-para-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.player-para {
+  padding: 0.85rem 1rem;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.player-para.subtle {
+  opacity: 0.92;
+}
+
+.player-para-label {
+  display: inline-block;
+  font-weight: 700;
+  color: var(--accent);
+  margin-right: 0.35rem;
+}
+
+.player-para p {
+  margin: 0.35rem 0 0;
+  line-height: 1.45;
+  font-size: 0.95rem;
+}
+
+.roster-pick-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.roster-pick {
+  flex: 1 1 calc(50% - 0.35rem);
+  min-height: 48px;
+  padding: 0.5rem 0.65rem;
+  font-size: 0.95rem;
+  border-radius: 10px;
+  border: 2px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+}
+
+.roster-pick.is-selected {
+  border-color: var(--accent);
+  background: #223044;
+}
+
+.pick-count {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  margin: 0 0 0.65rem;
+}
+
+.player-details {
+  margin-top: 1.25rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.player-details summary {
+  cursor: pointer;
+  padding: 0.5rem 0;
+}
+
+.reveal-big {
+  font-size: 1.5rem;
+  font-weight: 700;
+  margin: 0 0 1rem;
+  color: var(--success);
 }

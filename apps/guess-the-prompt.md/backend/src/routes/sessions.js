@@ -4,6 +4,7 @@ const config = require("../config");
 const {
   createSession,
   getSessionById,
+  getSessionByCode,
   createPlayer,
   upsertPlayerFacts,
   transitionSessionState,
@@ -15,7 +16,9 @@ const {
   getPuzzleRunBySessionId,
   upsertVoteA,
   upsertVoteB,
-  getVotesBySessionId
+  getVotesBySessionId,
+  getVoteByPlayer,
+  getPlayerById
 } = require("../db/repositories");
 const { signToken, verifyToken, extractBearerToken } = require("../auth/token");
 const { buildPoolSelection } = require("../domain/poolSelection");
@@ -34,6 +37,30 @@ const { buildVoteScoringOptional } = require("../services/voteScoring");
 const { buildFacilitatorProjectorPayload } = require("../services/facilitatorProjection");
 
 const router = express.Router();
+
+router.get("/sessions/lookup", (req, res) => {
+  const raw = String(req.query.code ?? "")
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, "");
+  if (raw.length < 4) {
+    return res.status(400).json({ error: "Enter a valid session join code." });
+  }
+
+  try {
+    const session = getSessionByCode(raw);
+    if (!session) {
+      return res.status(404).json({ error: "No session found for that code." });
+    }
+
+    return res.json({
+      session_id: session.id,
+      state: session.state
+    });
+  } catch (_error) {
+    return res.status(400).json({ error: "Invalid join code." });
+  }
+});
 
 const ADVANCE_STATE_MAP = {
   PUZZLE_A: "PUZZLE_B",
@@ -584,9 +611,28 @@ router.get("/sessions/:id/player", (req, res) => {
     display_name: player.display_name || `Player ${player.id.slice(0, 6)}`
   }));
 
+  const self = getPlayerById(auth.playerId);
+  const voteRow = getVoteByPlayer(sessionId, auth.playerId);
+
   return res.json({
     session_id: session.id,
     state: session.state,
+    me: self
+      ? {
+          player_id: self.id,
+          display_name: self.display_name,
+          submitted_at: self.submitted_at,
+          facts: {
+            fact_a: self.fact_a,
+            fact_b: self.fact_b,
+            fact_c: self.fact_c
+          }
+        }
+      : null,
+    my_votes: {
+      puzzle_a: voteRow?.puzzle_a_choice ?? null,
+      puzzle_b: parseJson(voteRow?.puzzle_b_choices, null)
+    },
     puzzle:
       puzzleRun == null
         ? null
