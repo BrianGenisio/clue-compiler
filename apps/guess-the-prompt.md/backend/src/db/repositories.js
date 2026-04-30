@@ -1,0 +1,403 @@
+const { randomUUID } = require("crypto");
+const { getDatabase } = require("./database");
+const { assertValidTransition, SESSION_STATES } = require("../domain/sessionState");
+
+const VALID_PUZZLE_LABELS = new Set(["A", "B", "C", "D"]);
+
+function nowIso() {
+  return new Date().toISOString();
+}
+
+function normalizeTrimmedString(value, fieldName, { required = false, maxLength = 80 } = {}) {
+  if (value == null || value === "") {
+    if (required) {
+      throw new Error(`${fieldName} is required.`);
+    }
+
+    return null;
+  }
+
+  if (typeof value !== "string") {
+    throw new Error(`${fieldName} must be a string.`);
+  }
+
+  const trimmed = value.trim();
+
+  if (required && trimmed.length === 0) {
+    throw new Error(`${fieldName} is required.`);
+  }
+
+  if (trimmed.length > maxLength) {
+    throw new Error(`${fieldName} must be at most ${maxLength} characters.`);
+  }
+
+  return trimmed.length === 0 ? null : trimmed;
+}
+
+function serializeJson(value, fieldName) {
+  try {
+    return JSON.stringify(value);
+  } catch (error) {
+    throw new Error(`Unable to serialize ${fieldName} as JSON.`);
+  }
+}
+
+function createSession({ code, state = "LOBBY", id = randomUUID() }) {
+  if (!SESSION_STATES.includes(state)) {
+    throw new Error(`Invalid session state "${state}".`);
+  }
+
+  const db = getDatabase();
+  const createdAt = nowIso();
+
+  db.prepare(
+    `
+      INSERT INTO sessions (id, code, state, created_at)
+      VALUES (?, ?, ?, ?)
+    `
+  ).run(id, code.trim(), state, createdAt);
+
+  return getSessionById(id);
+}
+
+function getSessionById(sessionId) {
+  const db = getDatabase();
+  return db.prepare("SELECT * FROM sessions WHERE id = ?").get(sessionId) || null;
+}
+
+function transitionSessionState({ sessionId, nextState }) {
+  const db = getDatabase();
+  const currentSession = getSessionById(sessionId);
+
+  if (!currentSession) {
+    throw new Error("Session not found.");
+  }
+
+  assertValidTransition(currentSession.state, nextState);
+
+  const timestamp = nowIso();
+  const updates = {
+    state: nextState,
+    locked_at: currentSession.locked_at,
+    generation_started_at: currentSession.generation_started_at,
+    generation_completed_at: currentSession.generation_completed_at
+  };
+
+  if (nextState === "LOCKED" && !updates.locked_at) {
+    updates.locked_at = timestamp;
+  }
+
+  if (nextState === "GENERATING" && !updates.generation_started_at) {
+    updates.generation_started_at = timestamp;
+  }
+
+  if (nextState === "PUZZLE_A" && !updates.generation_completed_at) {
+    updates.generation_completed_at = timestamp;
+  }
+
+  db.prepare(
+    `
+      UPDATE sessions
+      SET state = ?, locked_at = ?, generation_started_at = ?, generation_completed_at = ?
+      WHERE id = ?
+    `
+  ).run(
+    updates.state,
+    updates.locked_at,
+    updates.generation_started_at,
+    updates.generation_completed_at,
+    sessionId
+  );
+
+  return getSessionById(sessionId);
+}
+
+function createPlayer({ sessionId, displayName = null, id = randomUUID() }) {
+  const db = getDatabase();
+  const timestamp = nowIso();
+  const normalizedDisplayName = normalizeTrimmedString(displayName, "display_name", {
+    required: false,
+    maxLength: 80
+  });
+
+  db.prepare(
+    `
+      INSERT INTO players (id, session_id, display_name, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?)
+    `
+  ).run(id, sessionId, normalizedDisplayName, timestamp, timestamp);
+
+  return getPlayerById(id);
+}
+
+function getPlayerById(playerId) {
+  const db = getDatabase();
+  return db.prepare("SELECT * FROM players WHERE id = ?").get(playerId) || null;
+}
+
+function upsertPlayerFacts({
+  sessionId,
+  playerId,
+  factA,
+  factB,
+  factC,
+  factARaw = null,
+  factADisplay = null,
+  factBRaw = null,
+  factBDisplay = null,
+  factCRaw = null,
+  factCDisplay = null
+}) {
+  const db = getDatabase();
+  const timestamp = nowIso();
+  const normalizedFactA = normalizeTrimmedString(factA, "fact_a", { required: true });
+  const normalizedFactB = normalizeTrimmedString(factB, "fact_b", { required: true });
+  const normalizedFactC = normalizeTrimmedString(factC, "fact_c", { required: true });
+
+  const player = getPlayerById(playerId);
+  if (!player || player.session_id !== sessionId) {
+    throw new Error("Player not found in session.");
+  }
+
+  db.prepare(
+    `
+      UPDATE players
+      SET
+        fact_a = ?,
+        fact_b = ?,
+        fact_c = ?,
+        fact_a_raw = ?,
+        fact_a_display = ?,
+        fact_b_raw = ?,
+        fact_b_display = ?,
+        fact_c_raw = ?,
+        fact_c_display = ?,
+        submitted_at = ?,
+        updated_at = ?
+      WHERE id = ? AND session_id = ?
+    `
+  ).run(
+    normalizedFactA,
+    normalizedFactB,
+    normalizedFactC,
+    normalizeTrimmedString(factARaw, "fact_a_raw"),
+    normalizeTrimmedString(factADisplay, "fact_a_display"),
+    normalizeTrimmedString(factBRaw, "fact_b_raw"),
+    normalizeTrimmedString(factBDisplay, "fact_b_display"),
+    normalizeTrimmedString(factCRaw, "fact_c_raw"),
+    normalizeTrimmedString(factCDisplay, "fact_c_display"),
+    timestamp,
+    timestamp,
+    playerId,
+    sessionId
+  );
+
+  return getPlayerById(playerId);
+}
+
+function savePuzzleRun({
+  sessionId,
+  poolPlayerIds,
+  secretContributorIds,
+  k,
+  n,
+  paragraphsByLabel,
+  orderSeed,
+  realLabel,
+  generationPayloadVersion,
+  id = randomUUID()
+}) {
+  if (!Array.isArray(poolPlayerIds) || poolPlayerIds.length !== n) {
+    throw new Error("pool_player_ids length must equal n.");
+  }
+
+  if (!Array.isArray(secretContributorIds) || secretContributorIds.length !== k) {
+    throw new Error("secret_contributor_ids length must equal k.");
+  }
+
+  if (!VALID_PUZZLE_LABELS.has(realLabel)) {
+    throw new Error("real_label must be one of A, B, C, D.");
+  }
+
+  for (const label of VALID_PUZZLE_LABELS) {
+    if (!paragraphsByLabel[label] || typeof paragraphsByLabel[label] !== "string") {
+      throw new Error(`Missing paragraph for label ${label}.`);
+    }
+  }
+
+  const db = getDatabase();
+  const createdAt = nowIso();
+
+  db.prepare(
+    `
+      INSERT INTO puzzle_runs (
+        id,
+        session_id,
+        pool_player_ids,
+        secret_contributor_ids,
+        k,
+        n,
+        paragraph_a_text,
+        paragraph_b_text,
+        paragraph_c_text,
+        paragraph_d_text,
+        order_seed,
+        real_label,
+        generation_payload_version,
+        created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `
+  ).run(
+    id,
+    sessionId,
+    serializeJson(poolPlayerIds, "pool_player_ids"),
+    serializeJson(secretContributorIds, "secret_contributor_ids"),
+    k,
+    n,
+    paragraphsByLabel.A.trim(),
+    paragraphsByLabel.B.trim(),
+    paragraphsByLabel.C.trim(),
+    paragraphsByLabel.D.trim(),
+    orderSeed,
+    realLabel,
+    generationPayloadVersion,
+    createdAt
+  );
+
+  return getPuzzleRunBySessionId(sessionId);
+}
+
+function getPuzzleRunBySessionId(sessionId) {
+  const db = getDatabase();
+  return db.prepare("SELECT * FROM puzzle_runs WHERE session_id = ?").get(sessionId) || null;
+}
+
+function upsertVoteA({ sessionId, playerId, choice }) {
+  if (!VALID_PUZZLE_LABELS.has(choice)) {
+    throw new Error("puzzle_a_choice must be one of A, B, C, D.");
+  }
+
+  return upsertVote({
+    sessionId,
+    playerId,
+    puzzleAChoice: choice,
+    puzzleBChoices: null
+  });
+}
+
+function upsertVoteB({ sessionId, playerId, playerIds }) {
+  if (!Array.isArray(playerIds) || playerIds.length !== 3) {
+    throw new Error("puzzle_b_choices must contain exactly 3 player ids.");
+  }
+
+  if (new Set(playerIds).size !== playerIds.length) {
+    throw new Error("puzzle_b_choices must contain unique player ids.");
+  }
+
+  return upsertVote({
+    sessionId,
+    playerId,
+    puzzleAChoice: null,
+    puzzleBChoices: playerIds
+  });
+}
+
+function upsertVote({ sessionId, playerId, puzzleAChoice, puzzleBChoices }) {
+  const db = getDatabase();
+  const timestamp = nowIso();
+
+  db.prepare(
+    `
+      INSERT INTO votes (
+        id, session_id, player_id, puzzle_a_choice, puzzle_b_choices, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (session_id, player_id)
+      DO UPDATE SET
+        puzzle_a_choice = COALESCE(excluded.puzzle_a_choice, votes.puzzle_a_choice),
+        puzzle_b_choices = COALESCE(excluded.puzzle_b_choices, votes.puzzle_b_choices),
+        updated_at = excluded.updated_at
+    `
+  ).run(
+    randomUUID(),
+    sessionId,
+    playerId,
+    puzzleAChoice,
+    puzzleBChoices ? serializeJson(puzzleBChoices, "puzzle_b_choices") : null,
+    timestamp,
+    timestamp
+  );
+
+  return getVoteByPlayer(sessionId, playerId);
+}
+
+function getVoteByPlayer(sessionId, playerId) {
+  const db = getDatabase();
+  return (
+    db
+      .prepare("SELECT * FROM votes WHERE session_id = ? AND player_id = ?")
+      .get(sessionId, playerId) || null
+  );
+}
+
+function createGenerationArtifact({
+  sessionId,
+  puzzleRunId = null,
+  retryIndex,
+  rawModelResponse,
+  selfCheckJson = null,
+  finalParagraphs = null,
+  decoyRationale = null,
+  id = randomUUID()
+}) {
+  const db = getDatabase();
+  const createdAt = nowIso();
+
+  db.prepare(
+    `
+      INSERT INTO generation_artifacts (
+        id,
+        session_id,
+        puzzle_run_id,
+        retry_index,
+        raw_model_response,
+        self_check_json,
+        final_paragraphs_json,
+        decoy_rationale_json,
+        created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `
+  ).run(
+    id,
+    sessionId,
+    puzzleRunId,
+    retryIndex,
+    String(rawModelResponse),
+    selfCheckJson ? serializeJson(selfCheckJson, "self_check_json") : null,
+    finalParagraphs ? serializeJson(finalParagraphs, "final_paragraphs_json") : null,
+    decoyRationale ? serializeJson(decoyRationale, "decoy_rationale_json") : null,
+    createdAt
+  );
+
+  return getGenerationArtifactById(id);
+}
+
+function getGenerationArtifactById(artifactId) {
+  const db = getDatabase();
+  return db.prepare("SELECT * FROM generation_artifacts WHERE id = ?").get(artifactId) || null;
+}
+
+module.exports = {
+  createSession,
+  getSessionById,
+  transitionSessionState,
+  createPlayer,
+  getPlayerById,
+  upsertPlayerFacts,
+  savePuzzleRun,
+  getPuzzleRunBySessionId,
+  upsertVoteA,
+  upsertVoteB,
+  getVoteByPlayer,
+  createGenerationArtifact,
+  getGenerationArtifactById
+};
