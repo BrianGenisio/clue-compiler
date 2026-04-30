@@ -13,7 +13,7 @@ const SESSION_STATE_SET = new Set(SESSION_STATES);
 const ALLOWED_TRANSITIONS = new Map([
   ["LOBBY", new Set(["LOCKED"])],
   ["LOCKED", new Set(["GENERATING"])],
-  ["GENERATING", new Set(["PUZZLE_A"])],
+  ["GENERATING", new Set(["PUZZLE_A", "LOCKED"])],
   ["PUZZLE_A", new Set(["PUZZLE_B"])],
   ["PUZZLE_B", new Set(["REVEAL"])],
   ["REVEAL", new Set(["DONE"])],

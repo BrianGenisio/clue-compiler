@@ -73,3 +73,19 @@ Current test coverage includes:
 - Pool edge cases for `P=3`, `P=8`, `P=9`, `P=80`
 - Deterministic seeded selection behavior per `session_id`
 
+## Generation pipeline (Step 4)
+
+The generation worker now includes:
+
+- Prompt templates for real composite, decoys, and self-check.
+- Structured JSON parsing for model output.
+- Output validation (`55-95` words and safety constraints).
+- Deterministic A-D shuffle with persisted `order_seed` and `real_label`.
+- Retry loop with artifact persistence per attempt.
+- Hard timeout (`GENERATION_TIMEOUT_MS`, default `60000`).
+
+Provider configuration:
+
+- Default local mode: `GENERATION_PROVIDER=mock`
+- Optional live model mode: `GENERATION_PROVIDER=openai` + `OPENAI_API_KEY`
+

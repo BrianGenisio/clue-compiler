@@ -1,4 +1,4 @@
-const { randomUUID } = require("crypto");
+const config = require("../config");
 const {
   getSessionById,
   getPlayersByIds,
@@ -9,22 +9,10 @@ const {
   transitionSessionState
 } = require("../db/repositories");
 const { log } = require("../logger");
+const { runGenerationPipeline } = require("./generation/pipeline");
 
 const inFlightSessions = new Set();
-
-function createParagraphFromFacts(facts) {
-  const sanitized = facts.map((fact) => String(fact).replace(/\.$/, ""));
-  return `Someone in this room ${sanitized[0].toLowerCase()}, while also ${sanitized[1].toLowerCase()}; later, they mention that ${sanitized[2].toLowerCase()}.`;
-}
-
-function buildParagraphs(realParagraph) {
-  return {
-    A: realParagraph,
-    B: "A mystery person hosts moonlit chess tournaments on rooftops, catalogs thunderstorm sounds, and once trained ravens to deliver snack reviews.",
-    C: "An early riser paints tiny maps on napkins, practices synchronized hula-hooping in hallways, and swears their backpack predicts weather changes.",
-    D: "One clue points to a traveler who inventories every elevator chime, ferments experimental lemonade, and narrates grocery trips like sports commentary."
-  };
-}
+const generationFailures = new Map();
 
 async function runGenerationJob(sessionId) {
   const pool = getSessionPoolBySessionId(sessionId);
@@ -34,16 +22,40 @@ async function runGenerationJob(sessionId) {
 
   const parsedPoolIds = JSON.parse(pool.pool_player_ids);
   const parsedSecretIds = JSON.parse(pool.secret_contributor_ids);
+  const poolPlayers = getPlayersByIds(parsedPoolIds);
   const secretPlayers = getPlayersByIds(parsedSecretIds);
+
+  if (poolPlayers.length !== parsedPoolIds.length) {
+    throw new Error("Missing players in contributor pool.");
+  }
 
   if (secretPlayers.length !== parsedSecretIds.length) {
     throw new Error("Missing secret contributors for generation.");
   }
 
-  const facts = secretPlayers.flatMap((player) => [player.fact_a, player.fact_b, player.fact_c]);
-  const realParagraph = createParagraphFromFacts(facts.slice(0, 3));
-  const paragraphs = buildParagraphs(realParagraph);
-  const realLabel = "A";
+  const generationResult = await runGenerationPipeline({
+    sessionId,
+    poolPlayers,
+    secretContributors: secretPlayers,
+    k: pool.k,
+    orderSeed: pool.order_seed,
+    onAttemptResult: async ({
+      retryIndex,
+      rawResponse,
+      selfCheckJson,
+      finalParagraphs,
+      decoyRationale
+    }) => {
+      createGenerationArtifact({
+        sessionId,
+        retryIndex,
+        rawModelResponse: rawResponse,
+        selfCheckJson,
+        finalParagraphs,
+        decoyRationale
+      });
+    }
+  });
 
   const puzzleRun = savePuzzleRun({
     sessionId,
@@ -51,32 +63,23 @@ async function runGenerationJob(sessionId) {
     secretContributorIds: parsedSecretIds,
     k: pool.k,
     n: pool.n,
-    paragraphsByLabel: paragraphs,
+    paragraphsByLabel: generationResult.paragraphsByLabel,
     orderSeed: pool.order_seed,
-    realLabel,
-    generationPayloadVersion: "local-worker-v1"
+    realLabel: generationResult.realLabel,
+    generationPayloadVersion: config.generationPayloadVersion
   });
 
   createGenerationArtifact({
     sessionId,
     puzzleRunId: puzzleRun.id,
-    retryIndex: 0,
+    retryIndex: generationResult.retryIndex,
     rawModelResponse: JSON.stringify({
-      mode: "mock_generation",
-      realParagraph
+      status: "finalized",
+      generationPayloadVersion: config.generationPayloadVersion
     }),
-    finalParagraphs: paragraphs,
-    selfCheckJson: {
-      safe_for_work: true,
-      leaks_pii: false,
-      uses_real_names: false,
-      matches_grounding: true
-    },
-    decoyRationale: [
-      "Decoy B uses invented rooftop tournament details.",
-      "Decoy C introduces synthetic behavioral clues.",
-      "Decoy D leans on fabricated travel patterns."
-    ]
+    finalParagraphs: generationResult.paragraphsByLabel,
+    selfCheckJson: generationResult.selfCheckJson,
+    decoyRationale: generationResult.decoyRationale
   });
 
   transitionSessionState({
@@ -93,6 +96,7 @@ function enqueueGeneration(sessionId) {
   }
 
   inFlightSessions.add(sessionId);
+  generationFailures.delete(sessionId);
 
   setImmediate(async () => {
     try {
@@ -104,6 +108,26 @@ function enqueueGeneration(sessionId) {
       await runGenerationJob(sessionId);
       log("info", "generation_completed", { sessionId });
     } catch (error) {
+      generationFailures.set(sessionId, {
+        message: error.message,
+        failedAt: new Date().toISOString()
+      });
+
+      try {
+        const session = getSessionById(sessionId);
+        if (session && session.state === "GENERATING") {
+          transitionSessionState({
+            sessionId,
+            nextState: "LOCKED"
+          });
+        }
+      } catch (stateError) {
+        log("error", "generation_failure_state_transition_failed", {
+          sessionId,
+          error: stateError.message
+        });
+      }
+
       log("error", "generation_failed", {
         sessionId,
         error: error.message
@@ -120,7 +144,12 @@ function isGenerationInFlight(sessionId) {
   return inFlightSessions.has(sessionId);
 }
 
+function getGenerationFailure(sessionId) {
+  return generationFailures.get(sessionId) || null;
+}
+
 module.exports = {
   enqueueGeneration,
-  isGenerationInFlight
+  isGenerationInFlight,
+  getGenerationFailure
 };

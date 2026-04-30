@@ -16,7 +16,11 @@ const {
 } = require("../db/repositories");
 const { signToken, verifyToken, extractBearerToken } = require("../auth/token");
 const { buildPoolSelection } = require("../domain/poolSelection");
-const { enqueueGeneration, isGenerationInFlight } = require("../services/generationWorker");
+const {
+  enqueueGeneration,
+  isGenerationInFlight,
+  getGenerationFailure
+} = require("../services/generationWorker");
 
 const router = express.Router();
 
@@ -359,6 +363,7 @@ router.get("/sessions/:id", (req, res) => {
   const allPlayers = getPlayersBySessionId(sessionId);
   const submittedPlayers = getSubmittedPlayersBySessionId(sessionId);
   const sessionPool = getSessionPoolBySessionId(sessionId);
+  const generationFailure = getGenerationFailure(sessionId);
 
   return res.json({
     session_id: session.id,
@@ -369,7 +374,8 @@ router.get("/sessions/:id", (req, res) => {
     submission_percentage:
       allPlayers.length === 0 ? 0 : Math.round((submittedPlayers.length / allPlayers.length) * 100),
     pool_size: sessionPool?.n ?? null,
-    generation_in_flight: isGenerationInFlight(sessionId)
+    generation_in_flight: isGenerationInFlight(sessionId),
+    generation_error: generationFailure
   });
 });
 
