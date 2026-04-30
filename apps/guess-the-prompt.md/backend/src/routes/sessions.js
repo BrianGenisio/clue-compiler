@@ -31,6 +31,7 @@ const {
 } = require("../services/factSafety");
 const { buildVoteSummary } = require("../services/voteSummary");
 const { buildVoteScoringOptional } = require("../services/voteScoring");
+const { buildFacilitatorProjectorPayload } = require("../services/facilitatorProjection");
 
 const router = express.Router();
 
@@ -532,6 +533,14 @@ router.get("/sessions/:id", (req, res) => {
   const submittedPlayers = getSubmittedPlayersBySessionId(sessionId);
   const sessionPool = getSessionPoolBySessionId(sessionId);
   const generationFailure = getGenerationFailure(sessionId);
+  const puzzleRun = getPuzzleRunBySessionId(sessionId);
+  const projector = buildFacilitatorProjectorPayload({
+    sessionId,
+    session,
+    allPlayers,
+    puzzleRun,
+    sessionPool
+  });
 
   return res.json({
     session_id: session.id,
@@ -543,7 +552,12 @@ router.get("/sessions/:id", (req, res) => {
       allPlayers.length === 0 ? 0 : Math.round((submittedPlayers.length / allPlayers.length) * 100),
     pool_size: sessionPool?.n ?? null,
     generation_in_flight: isGenerationInFlight(sessionId),
-    generation_error: generationFailure
+    generation_error: generationFailure,
+    minimum_players_to_lock: config.minimumPlayersToLock,
+    puzzle: projector.puzzle,
+    pool_roster: projector.pool_roster,
+    reveal: projector.reveal,
+    vote_tallies: projector.vote_tallies
   });
 });
 

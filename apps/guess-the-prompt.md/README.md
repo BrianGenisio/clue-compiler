@@ -118,3 +118,47 @@ Optional scoring (off by default):
 - **Puzzle B:** default **strict** (`VOTE_SCORING_STRICT_PUZZLE_B=true`, or unset): 3 points for an exact match to the secret contributor set, 0 otherwise; any pick outside the secret set scores 0.
 - Set `VOTE_SCORING_STRICT_PUZZLE_B=false` for partial credit: 1 point per correct name, only when every pick is a secret contributor (still 0 if any pick is outside the secret set).
 
+## Facilitator / projector UI (Step 7)
+
+The static app drives the full onsite projector flow (P0–P2 below). Open the app root, **Create session**, then use hash routing `#/p/:sessionId` (stored facilitator token in `sessionStorage`).
+
+**Generation policy (U-04):** the facilitator taps **Generate puzzle** after lock. Generation does **not** run automatically when entering `LOCKED`.
+
+### Routes
+
+| Route | Purpose |
+|-------|---------|
+| `#/` | Create session, health check |
+| `#/p/:sessionId` | Facilitator projector (polls `GET /sessions/:id` every 2s) |
+| `#/join/:sessionId` | Minimal player join (QR target; full phone UI is Step 8) |
+
+### P0 (ship)
+
+| ID | Behavior |
+|----|-----------|
+| **U-01** | After create: large **session code**, **QR** (join URL), **Copy join URL** in header and lobby |
+| **U-02** | **Lobby** shows submission **progress %** and counts (from facilitator API) |
+| **U-03** | **Lock** opens confirm modal (“no more edits”), then `POST .../lock` |
+| **U-04** | **Generate** only when `LOCKED`; spinner + copy in `GENERATING` |
+| **U-05** | **PUZZLE_A**: four paragraphs **A–D**, large type; **local timer** overlay (default 5:00, reset per puzzle phase) |
+| **U-06** | **PUZZLE_B**: same four paragraphs + **pool roster** (8 or fewer; anonymous fallback names) |
+| **U-07** | **REVEAL**: winning letter, real paragraph, **three contributors** with fact lines + template “clause” hints, **decoy one-liners** (from stored rationale) |
+| **U-08** | **Advance** only when allowed; illegal transitions handled by API (button after each phase) |
+
+### P1
+
+| ID | Behavior |
+|----|-----------|
+| **U-09** | When generation fails (`generation_error` while `LOCKED`): **fallback panel** + **Retry generation** |
+| **U-10** | **DONE**: read-only thank-you slide + link home |
+
+### P2
+
+| ID | Behavior |
+|----|-----------|
+| **U-11** | **Live vote tallies** sidebar when the API returns `vote_tallies` (histogram A–D, top B combos, participation) |
+
+### Facilitator API extras
+
+`GET /sessions/:id` includes: `minimum_players_to_lock`, `puzzle` (paragraphs; **`real_label` only in `REVEAL` / `DONE`**), `pool_roster`, `reveal` (in `REVEAL` / `DONE`), `vote_tallies` (from `PUZZLE_A` onward), `generation_error`.
+

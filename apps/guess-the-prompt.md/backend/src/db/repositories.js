@@ -524,6 +524,22 @@ function getGenerationArtifactById(artifactId) {
   return db.prepare("SELECT * FROM generation_artifacts WHERE id = ?").get(artifactId) || null;
 }
 
+function getLatestFinalGenerationArtifactBySessionId(sessionId) {
+  const db = getDatabase();
+  return (
+    db
+      .prepare(
+        `
+          SELECT * FROM generation_artifacts
+          WHERE session_id = ? AND puzzle_run_id IS NOT NULL
+          ORDER BY created_at DESC
+          LIMIT 1
+        `
+      )
+      .get(sessionId) || null
+  );
+}
+
 module.exports = {
   createSession,
   getSessionById,
@@ -544,5 +560,6 @@ module.exports = {
   getVoteByPlayer,
   getVotesBySessionId,
   createGenerationArtifact,
-  getGenerationArtifactById
+  getGenerationArtifactById,
+  getLatestFinalGenerationArtifactBySessionId
 };
