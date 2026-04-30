@@ -170,6 +170,9 @@ function getSubmittedPlayersBySessionId(sessionId) {
           AND fact_a IS NOT NULL
           AND fact_b IS NOT NULL
           AND fact_c IS NOT NULL
+          AND length(trim(fact_a)) > 0
+          AND length(trim(fact_b)) > 0
+          AND length(trim(fact_c)) > 0
       `
     )
     .all(sessionId);

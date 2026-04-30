@@ -62,3 +62,14 @@ Auth model:
 - Facilitator endpoints require a bearer token returned by `POST /sessions`.
 - Player endpoints require a bearer token returned by `POST /sessions/:id/join`.
 
+## Pool selection tests (Step 3)
+
+Run backend tests:
+
+- `npm --prefix backend test`
+
+Current test coverage includes:
+
+- Pool edge cases for `P=3`, `P=8`, `P=9`, `P=80`
+- Deterministic seeded selection behavior per `session_id`
+
