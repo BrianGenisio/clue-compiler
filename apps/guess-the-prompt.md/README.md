@@ -28,6 +28,17 @@ Implemented so far:
 6. Open:
    - [http://localhost:3000](http://localhost:3000)
 
+### Facilitator test mode
+
+When **`NODE_ENV` is not `production`**, the home page can offer **Test mode** before **Create session**. That sends `POST /sessions` with `{ "test_mode": true }`, which:
+
+- Marks the session as a test session (`test_mode` on `sessions`).
+- Inserts **Test player 1…N** with **distinct sample facts** already saved (same fixtures as `backend/scripts/seed.js`), where **N = max(MIN_PLAYERS_TO_LOCK, CONTRIBUTOR_POOL_SIZE)** capped by the built-in fixture list (8 rows).
+
+The facilitator projector shows **deep links** (new tabs). Links embed **`player_id` + `player_token` in the URL hash** so each tab opens straight into that player’s lobby **without typing facts**. Treat this as **local tooling only** (tokens in URLs).
+
+In **production**, test mode is **off** unless you set **`ALLOW_SESSION_TEST_MODE=true`** in the environment.
+
 ## Production run
 
 - `npm --prefix backend run start`

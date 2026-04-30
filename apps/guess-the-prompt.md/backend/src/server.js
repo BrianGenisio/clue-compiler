@@ -17,7 +17,8 @@ app.use(sessionsRouter);
 app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
-    env: config.env
+    env: config.env,
+    session_test_mode: config.allowSessionTestMode
   });
 });
 

@@ -5,6 +5,7 @@
 
 const FACILITATOR_PREFIX = "gtp_facilitator_";
 const PLAYER_PREFIX = "gtp_player_";
+const TEST_PLAYERS_STORAGE_PREFIX = "gtp_test_players_";
 const PHASE_TIMER_SECONDS = 300;
 
 let pollTimer = null;
@@ -183,6 +184,32 @@ function render(html) {
   app.innerHTML = html;
 }
 
+/** Apply ?player_id=&player_token= from hash into sessionStorage, then strip those params (local test-mode links only). */
+function consumePlayerAuthFromHash(sessionId) {
+  const hash = window.location.hash.slice(1);
+  const q = hash.indexOf("?");
+  if (q === -1) {
+    return;
+  }
+  const params = new URLSearchParams(hash.slice(q + 1));
+  const pit = params.get("player_token");
+  const pid = params.get("player_id");
+  if (!pit || !pid) {
+    return;
+  }
+  setStoredPlayer(sessionId, pid, pit);
+  params.delete("player_token");
+  params.delete("player_id");
+  const pathOnly = hash.slice(0, q);
+  const rest = params.toString();
+  const newHash = rest ? `${pathOnly}?${rest}` : pathOnly;
+  window.history.replaceState(
+    null,
+    "",
+    `${window.location.pathname}${window.location.search}#${newHash}`
+  );
+}
+
 function route() {
   stopPoll();
   stopPlayerPoll();
@@ -206,6 +233,7 @@ function route() {
   }
 
   if (playMatch) {
+    consumePlayerAuthFromHash(playMatch[1]);
     renderPlayerSession(playMatch[1]);
     return;
   }
@@ -223,6 +251,13 @@ function renderHome() {
     <div class="landing">
       <h1>Clue Compiler</h1>
       <p class="lead">Facilitator projector for <strong>Guess the Prompt</strong>. Start a session, share the join link or QR, then drive phases from this screen.</p>
+      <div id="test-mode-wrap" class="test-mode-wrap" hidden>
+        <label class="test-mode-label">
+          <input type="checkbox" id="chk-test-session" />
+          Test mode — seed sample players with facts (faster dry runs)
+        </label>
+        <p class="test-mode-hint">Adds “Test player 1…N” with realistic facts so you can lock and generate without juggling phones. Deep links include player tokens (local testing only).</p>
+      </div>
       <div style="display:flex;flex-wrap:wrap;gap:0.75rem;align-items:center;">
         <button type="button" class="btn btn-primary" id="btn-create">Create session</button>
         <a class="btn btn-ghost" href="#/play">Join as player</a>
@@ -238,6 +273,10 @@ function renderHome() {
       if (el) {
         el.textContent = `OK (${d.env})`;
       }
+      const wrap = $("test-mode-wrap");
+      if (wrap && d.session_test_mode) {
+        wrap.hidden = false;
+      }
     })
     .catch(() => {
       const el = $("health");
@@ -248,8 +287,19 @@ function renderHome() {
 
   $("btn-create").addEventListener("click", async () => {
     try {
-      const data = await api("/sessions", { method: "POST", body: {} });
+      const body = {};
+      const wrap = $("test-mode-wrap");
+      if (wrap && !wrap.hidden && $("chk-test-session")?.checked) {
+        body.test_mode = true;
+      }
+      const data = await api("/sessions", { method: "POST", body });
       setStoredFacilitator(data.session_id, data.facilitator_token, data.code);
+      if (Array.isArray(data.test_players) && data.test_players.length > 0) {
+        sessionStorage.setItem(
+          TEST_PLAYERS_STORAGE_PREFIX + data.session_id,
+          JSON.stringify(data.test_players)
+        );
+      }
       window.location.hash = `#/p/${data.session_id}`;
     } catch (e) {
       alert(e.message);
@@ -309,6 +359,7 @@ function renderProjectorShell(sessionId, data, token, codeHint, reloadSession) {
       : "";
 
   const main = renderPhaseMain(sessionId, data, token);
+  const testBanner = renderProjectorTestBanner(sessionId, data.test_mode);
 
   const inFlight = data.generation_in_flight;
   const headerGenerate =
@@ -334,6 +385,7 @@ function renderProjectorShell(sessionId, data, token, codeHint, reloadSession) {
         </div>
       </header>
       <div class="phase-main">
+        ${testBanner}
         ${timerHtml}
         ${main}
       </div>
@@ -345,7 +397,55 @@ function renderProjectorShell(sessionId, data, token, codeHint, reloadSession) {
     await copyText(joinUrl);
   });
 
+  $("btn-dismiss-test-banner")?.addEventListener("click", () => {
+    sessionStorage.removeItem(TEST_PLAYERS_STORAGE_PREFIX + sessionId);
+    if (typeof reloadSession === "function") {
+      reloadSession();
+    }
+  });
+
   wirePhaseActions(sessionId, data, token, reloadSession);
+}
+
+function renderProjectorTestBanner(sessionId, testModeFromApi) {
+  let links = [];
+  try {
+    const raw = sessionStorage.getItem(TEST_PLAYERS_STORAGE_PREFIX + sessionId);
+    links = raw ? JSON.parse(raw) : [];
+  } catch {
+    links = [];
+  }
+  if (!testModeFromApi && links.length === 0) {
+    return "";
+  }
+
+  const intro =
+    links.length > 0
+      ? "Open each link in a new tab to simulate phones. Facts are already saved for these test players."
+      : "This session was created in test mode; seeded players remain on the server. Create a new test session to regenerate deep links in this browser.";
+
+  const list =
+    links.length > 0
+      ? `<ul class="test-player-link-list">${links
+          .map((row) => {
+            const href = `#${row.player_url_path}`.replace(/"/g, "%22");
+            return `<li><a target="_blank" rel="noopener" href="${href}">${escapeHtml(row.display_name)}</a></li>`;
+          })
+          .join("")}</ul>`
+      : "";
+
+  return `
+    <div class="test-mode-banner" role="region" aria-label="Test session shortcuts">
+      <strong>Test mode</strong>
+      <p class="test-mode-banner-copy">${escapeHtml(intro)}</p>
+      ${list}
+      ${
+        links.length > 0
+          ? `<button type="button" class="btn btn-ghost test-mode-dismiss" id="btn-dismiss-test-banner">Dismiss link list</button>`
+          : ""
+      }
+    </div>
+  `;
 }
 
 function renderVoteSidebar(tallies) {

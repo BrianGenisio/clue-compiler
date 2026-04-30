@@ -51,6 +51,69 @@ a {
   line-height: 1.5;
 }
 
+.test-mode-wrap {
+  margin-bottom: 1.25rem;
+  padding: 1rem 1.1rem;
+  border-radius: 10px;
+  border: 1px solid var(--warn);
+  background: rgba(212, 165, 52, 0.08);
+  max-width: 40rem;
+}
+
+.test-mode-label {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+  font-weight: 600;
+  cursor: pointer;
+  line-height: 1.35;
+}
+
+.test-mode-label input {
+  margin-top: 0.2rem;
+  flex-shrink: 0;
+}
+
+.test-mode-hint {
+  margin: 0.5rem 0 0;
+  padding-left: 1.5rem;
+  font-size: 0.88rem;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.test-mode-banner {
+  padding: 0.65rem 1.25rem;
+  border-bottom: 1px solid var(--border);
+  background: rgba(212, 165, 52, 0.07);
+  font-size: 0.88rem;
+}
+
+.test-mode-banner strong {
+  color: var(--warn);
+  letter-spacing: 0.02em;
+}
+
+.test-mode-banner-copy {
+  margin: 0.35rem 0 0.5rem;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.test-player-link-list {
+  margin: 0 0 0.5rem;
+  padding-left: 1.25rem;
+}
+
+.test-player-link-list li {
+  margin: 0.25rem 0;
+}
+
+.test-mode-dismiss {
+  font-size: 0.85rem;
+  padding: 0.35rem 0.65rem;
+}
+
 .btn {
   display: inline-flex;
   align-items: center;

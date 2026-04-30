@@ -35,6 +35,7 @@ const {
 const { buildVoteSummary } = require("../services/voteSummary");
 const { buildVoteScoringOptional } = require("../services/voteScoring");
 const { buildFacilitatorProjectorPayload } = require("../services/facilitatorProjection");
+const { seedTestModePlayers } = require("../services/testModeSeed");
 
 const router = express.Router();
 
@@ -139,11 +140,12 @@ function makeSessionCode() {
   return code;
 }
 
-async function createSessionWithUniqueCode() {
+async function createSessionWithUniqueCode({ testMode = false } = {}) {
   for (let attempt = 0; attempt < 10; attempt += 1) {
     try {
       return createSession({
-        code: makeSessionCode()
+        code: makeSessionCode(),
+        testMode
       });
     } catch (error) {
       if (!String(error.message).includes("UNIQUE")) {
@@ -155,19 +157,31 @@ async function createSessionWithUniqueCode() {
   throw new Error("Unable to create session code.");
 }
 
-router.post("/sessions", async (_req, res) => {
+router.post("/sessions", async (req, res) => {
   try {
-    const session = await createSessionWithUniqueCode();
+    const wantTest = Boolean(req.body?.test_mode);
+    if (wantTest && !config.allowSessionTestMode) {
+      return makeErrorResponse(res, 403, "Session test mode is disabled on this server.");
+    }
+
+    const session = await createSessionWithUniqueCode({ testMode: wantTest });
     const facilitatorToken = signToken({
       role: "facilitator",
       sessionId: session.id
     });
 
+    let test_players;
+    if (wantTest) {
+      test_players = seedTestModePlayers(session.id);
+    }
+
     res.status(201).json({
       session_id: session.id,
       code: session.code,
       state: session.state,
-      facilitator_token: facilitatorToken
+      facilitator_token: facilitatorToken,
+      test_mode: wantTest,
+      ...(test_players ? { test_players } : {})
     });
   } catch (error) {
     makeErrorResponse(res, 500, error.message);
@@ -573,6 +587,7 @@ router.get("/sessions/:id", (req, res) => {
     session_id: session.id,
     code: session.code,
     state: session.state,
+    test_mode: Boolean(session.test_mode),
     total_players: allPlayers.length,
     submitted_players: submittedPlayers.length,
     submission_percentage:

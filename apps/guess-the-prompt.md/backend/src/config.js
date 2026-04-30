@@ -41,6 +41,10 @@ const factBlocklistTerms = (process.env.FACT_BLOCKLIST_TERMS || "slur-placeholde
 const voteScoringEnabled = process.env.VOTE_SCORING_ENABLED === "true";
 const voteScoringStrictPuzzleB = process.env.VOTE_SCORING_STRICT_PUZZLE_B !== "false";
 
+/** Synthetic players + facts for facilitator testing; off in production unless explicitly enabled. */
+const allowSessionTestMode =
+  env !== "production" || process.env.ALLOW_SESSION_TEST_MODE === "true";
+
 if (env === "production" && !playerTokenSecret) {
   throw new Error("PLAYER_TOKEN_SECRET is required in production.");
 }
@@ -70,6 +74,7 @@ module.exports = {
   factNormalizationEnabled,
   factBlocklistTerms,
   voteScoringEnabled,
-  voteScoringStrictPuzzleB
+  voteScoringStrictPuzzleB,
+  allowSessionTestMode
 };
 

@@ -42,7 +42,7 @@ function serializeJson(value, fieldName) {
   }
 }
 
-function createSession({ code, state = "LOBBY", id = randomUUID() }) {
+function createSession({ code, state = "LOBBY", id = randomUUID(), testMode = false }) {
   if (!SESSION_STATES.includes(state)) {
     throw new Error(`Invalid session state "${state}".`);
   }
@@ -54,10 +54,10 @@ function createSession({ code, state = "LOBBY", id = randomUUID() }) {
 
   db.prepare(
     `
-      INSERT INTO sessions (id, code, state, created_at)
-      VALUES (?, ?, ?, ?)
+      INSERT INTO sessions (id, code, state, created_at, test_mode)
+      VALUES (?, ?, ?, ?, ?)
     `
-  ).run(id, normalizedCode.toUpperCase(), state, createdAt);
+  ).run(id, normalizedCode.toUpperCase(), state, createdAt, testMode ? 1 : 0);
 
   return getSessionById(id);
 }

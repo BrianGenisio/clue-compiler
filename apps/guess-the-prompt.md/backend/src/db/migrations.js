@@ -108,6 +108,12 @@ const migrations = [
 
       CREATE INDEX IF NOT EXISTS idx_session_pools_session_id ON session_pools(session_id);
     `
+  },
+  {
+    id: "003_sessions_test_mode",
+    sql: `
+      ALTER TABLE sessions ADD COLUMN test_mode INTEGER NOT NULL DEFAULT 0;
+    `
   }
 ];
 
