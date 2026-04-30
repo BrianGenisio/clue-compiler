@@ -89,3 +89,15 @@ Provider configuration:
 - Default local mode: `GENERATION_PROVIDER=mock`
 - Optional live model mode: `GENERATION_PROVIDER=openai` + `OPENAI_API_KEY`
 
+## Content safety (Step 5)
+
+Fact submission now includes:
+
+- Server-side blocklist validation on `fact_a`, `fact_b`, `fact_c`
+- Friendly field-level error responses (`field_errors`) on rejection
+- Soft duplicate warning in successful submit response (`warnings`)
+- Optional display normalization mode:
+  - Enable with `FACT_NORMALIZATION_ENABLED=true`
+  - Stores `fact_*_raw` + `fact_*_display`
+  - Uses normalized display text in generation fields
+

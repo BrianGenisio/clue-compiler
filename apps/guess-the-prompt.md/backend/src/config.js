@@ -33,6 +33,11 @@ const generationPayloadVersion = process.env.GENERATION_PAYLOAD_VERSION || "v1";
 const generationSelfCheckEnabled = process.env.GENERATION_SELF_CHECK_ENABLED !== "false";
 const openaiApiKey = process.env.OPENAI_API_KEY || "";
 const openaiModel = process.env.OPENAI_MODEL || "gpt-4.1-mini";
+const factNormalizationEnabled = process.env.FACT_NORMALIZATION_ENABLED === "true";
+const factBlocklistTerms = (process.env.FACT_BLOCKLIST_TERMS || "slur-placeholder")
+  .split(",")
+  .map((term) => term.trim().toLowerCase())
+  .filter(Boolean);
 
 if (env === "production" && !playerTokenSecret) {
   throw new Error("PLAYER_TOKEN_SECRET is required in production.");
@@ -59,6 +64,8 @@ module.exports = {
   generationPayloadVersion,
   generationSelfCheckEnabled,
   openaiApiKey,
-  openaiModel
+  openaiModel,
+  factNormalizationEnabled,
+  factBlocklistTerms
 };
 

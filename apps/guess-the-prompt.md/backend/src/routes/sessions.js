@@ -21,6 +21,11 @@ const {
   isGenerationInFlight,
   getGenerationFailure
 } = require("../services/generationWorker");
+const {
+  validateFacts,
+  normalizeFactForDisplay,
+  normalizeWhitespace
+} = require("../services/factSafety");
 
 const router = express.Router();
 
@@ -179,23 +184,52 @@ router.patch("/sessions/:id/players/me", (req, res) => {
   }
 
   try {
+    const rawFacts = {
+      factA: req.body?.fact_a,
+      factB: req.body?.fact_b,
+      factC: req.body?.fact_c
+    };
+    const factValidation = validateFacts({
+      ...rawFacts,
+      blockedTerms: config.factBlocklistTerms
+    });
+
+    if (Object.keys(factValidation.fieldErrors).length > 0) {
+      return res.status(400).json({
+        error: "One or more facts failed content safety checks.",
+        field_errors: factValidation.fieldErrors
+      });
+    }
+
+    const useNormalization = config.factNormalizationEnabled;
+    const factAValue = useNormalization
+      ? normalizeFactForDisplay(rawFacts.factA)
+      : normalizeWhitespace(rawFacts.factA);
+    const factBValue = useNormalization
+      ? normalizeFactForDisplay(rawFacts.factB)
+      : normalizeWhitespace(rawFacts.factB);
+    const factCValue = useNormalization
+      ? normalizeFactForDisplay(rawFacts.factC)
+      : normalizeWhitespace(rawFacts.factC);
+
     const player = upsertPlayerFacts({
       sessionId,
       playerId: auth.playerId,
-      factA: req.body?.fact_a,
-      factB: req.body?.fact_b,
-      factC: req.body?.fact_c,
-      factARaw: req.body?.fact_a_raw ?? null,
-      factADisplay: req.body?.fact_a_display ?? null,
-      factBRaw: req.body?.fact_b_raw ?? null,
-      factBDisplay: req.body?.fact_b_display ?? null,
-      factCRaw: req.body?.fact_c_raw ?? null,
-      factCDisplay: req.body?.fact_c_display ?? null
+      factA: factAValue,
+      factB: factBValue,
+      factC: factCValue,
+      factARaw: useNormalization ? normalizeWhitespace(rawFacts.factA) : null,
+      factADisplay: useNormalization ? factAValue : null,
+      factBRaw: useNormalization ? normalizeWhitespace(rawFacts.factB) : null,
+      factBDisplay: useNormalization ? factBValue : null,
+      factCRaw: useNormalization ? normalizeWhitespace(rawFacts.factC) : null,
+      factCDisplay: useNormalization ? factCValue : null
     });
 
     return res.json({
       player_id: player.id,
-      submitted_at: player.submitted_at
+      submitted_at: player.submitted_at,
+      warnings: factValidation.warnings
     });
   } catch (error) {
     return makeErrorResponse(res, 400, error.message);
