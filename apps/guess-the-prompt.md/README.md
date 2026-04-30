@@ -44,3 +44,21 @@ The backend now persists the core domain entities from Step 1:
 
 The default SQLite file is written to `backend/data/guess-the-prompt.sqlite` and old session data is pruned by a retention job (default: 24h).
 
+## Session lifecycle API (Step 2)
+
+Implemented API endpoints:
+
+- `POST /sessions`
+- `POST /sessions/:id/join`
+- `PATCH /sessions/:id/players/me`
+- `POST /sessions/:id/lock`
+- `POST /sessions/:id/generate`
+- `POST /sessions/:id/advance`
+- `GET /sessions/:id` (facilitator projection)
+- `GET /sessions/:id/player` (player-safe projection)
+
+Auth model:
+
+- Facilitator endpoints require a bearer token returned by `POST /sessions`.
+- Player endpoints require a bearer token returned by `POST /sessions/:id/join`.
+

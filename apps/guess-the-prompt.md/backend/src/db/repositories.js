@@ -47,6 +47,8 @@ function createSession({ code, state = "LOBBY", id = randomUUID() }) {
     throw new Error(`Invalid session state "${state}".`);
   }
 
+  const normalizedCode = normalizeTrimmedString(code, "code", { required: true, maxLength: 12 });
+
   const db = getDatabase();
   const createdAt = nowIso();
 
@@ -55,7 +57,7 @@ function createSession({ code, state = "LOBBY", id = randomUUID() }) {
       INSERT INTO sessions (id, code, state, created_at)
       VALUES (?, ?, ?, ?)
     `
-  ).run(id, code.trim(), state, createdAt);
+  ).run(id, normalizedCode.toUpperCase(), state, createdAt);
 
   return getSessionById(id);
 }
@@ -63,6 +65,16 @@ function createSession({ code, state = "LOBBY", id = randomUUID() }) {
 function getSessionById(sessionId) {
   const db = getDatabase();
   return db.prepare("SELECT * FROM sessions WHERE id = ?").get(sessionId) || null;
+}
+
+function getSessionByCode(code) {
+  const normalizedCode = normalizeTrimmedString(code, "code", { required: true, maxLength: 12 });
+  const db = getDatabase();
+  return (
+    db
+      .prepare("SELECT * FROM sessions WHERE code = ?")
+      .get(normalizedCode.toUpperCase()) || null
+  );
 }
 
 function transitionSessionState({ sessionId, nextState }) {
@@ -133,6 +145,54 @@ function createPlayer({ sessionId, displayName = null, id = randomUUID() }) {
 function getPlayerById(playerId) {
   const db = getDatabase();
   return db.prepare("SELECT * FROM players WHERE id = ?").get(playerId) || null;
+}
+
+function getPlayersBySessionId(sessionId) {
+  const db = getDatabase();
+  return db
+    .prepare(
+      `
+        SELECT * FROM players
+        WHERE session_id = ?
+        ORDER BY created_at ASC
+      `
+    )
+    .all(sessionId);
+}
+
+function getSubmittedPlayersBySessionId(sessionId) {
+  const db = getDatabase();
+  return db
+    .prepare(
+      `
+        SELECT * FROM players
+        WHERE session_id = ?
+          AND fact_a IS NOT NULL
+          AND fact_b IS NOT NULL
+          AND fact_c IS NOT NULL
+      `
+    )
+    .all(sessionId);
+}
+
+function getPlayersByIds(playerIds) {
+  if (!Array.isArray(playerIds) || playerIds.length === 0) {
+    return [];
+  }
+
+  const db = getDatabase();
+  const placeholders = playerIds.map(() => "?").join(", ");
+  const rows = db
+    .prepare(
+      `
+        SELECT * FROM players
+        WHERE id IN (${placeholders})
+      `
+    )
+    .all(...playerIds);
+
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return playerIds.map((playerId) => byId.get(playerId)).filter(Boolean);
 }
 
 function upsertPlayerFacts({
@@ -272,6 +332,68 @@ function getPuzzleRunBySessionId(sessionId) {
   return db.prepare("SELECT * FROM puzzle_runs WHERE session_id = ?").get(sessionId) || null;
 }
 
+function upsertSessionPool({
+  sessionId,
+  poolPlayerIds,
+  secretContributorIds,
+  n,
+  k,
+  orderSeed,
+  id = randomUUID()
+}) {
+  if (!Array.isArray(poolPlayerIds) || poolPlayerIds.length !== n) {
+    throw new Error("pool_player_ids length must match n.");
+  }
+
+  if (!Array.isArray(secretContributorIds) || secretContributorIds.length !== k) {
+    throw new Error("secret_contributor_ids length must match k.");
+  }
+
+  const db = getDatabase();
+  const timestamp = nowIso();
+
+  db.prepare(
+    `
+      INSERT INTO session_pools (
+        id,
+        session_id,
+        pool_player_ids,
+        secret_contributor_ids,
+        n,
+        k,
+        order_seed,
+        created_at,
+        updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(session_id)
+      DO UPDATE SET
+        pool_player_ids = excluded.pool_player_ids,
+        secret_contributor_ids = excluded.secret_contributor_ids,
+        n = excluded.n,
+        k = excluded.k,
+        order_seed = excluded.order_seed,
+        updated_at = excluded.updated_at
+    `
+  ).run(
+    id,
+    sessionId,
+    serializeJson(poolPlayerIds, "pool_player_ids"),
+    serializeJson(secretContributorIds, "secret_contributor_ids"),
+    n,
+    k,
+    orderSeed,
+    timestamp,
+    timestamp
+  );
+
+  return getSessionPoolBySessionId(sessionId);
+}
+
+function getSessionPoolBySessionId(sessionId) {
+  const db = getDatabase();
+  return db.prepare("SELECT * FROM session_pools WHERE session_id = ?").get(sessionId) || null;
+}
+
 function upsertVoteA({ sessionId, playerId, choice }) {
   if (!VALID_PUZZLE_LABELS.has(choice)) {
     throw new Error("puzzle_a_choice must be one of A, B, C, D.");
@@ -389,12 +511,18 @@ function getGenerationArtifactById(artifactId) {
 module.exports = {
   createSession,
   getSessionById,
+  getSessionByCode,
   transitionSessionState,
   createPlayer,
   getPlayerById,
+  getPlayersBySessionId,
+  getSubmittedPlayersBySessionId,
+  getPlayersByIds,
   upsertPlayerFacts,
   savePuzzleRun,
   getPuzzleRunBySessionId,
+  upsertSessionPool,
+  getSessionPoolBySessionId,
   upsertVoteA,
   upsertVoteB,
   getVoteByPlayer,

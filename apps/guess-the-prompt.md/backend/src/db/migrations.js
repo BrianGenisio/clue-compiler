@@ -90,6 +90,24 @@ const migrations = [
       CREATE INDEX IF NOT EXISTS idx_generation_artifacts_session_id
         ON generation_artifacts(session_id);
     `
+  },
+  {
+    id: "002_add_session_pools",
+    sql: `
+      CREATE TABLE IF NOT EXISTS session_pools (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL UNIQUE REFERENCES sessions(id) ON DELETE CASCADE,
+        pool_player_ids TEXT NOT NULL,
+        secret_contributor_ids TEXT NOT NULL,
+        n INTEGER NOT NULL CHECK (n >= 1),
+        k INTEGER NOT NULL CHECK (k >= 1),
+        order_seed INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_session_pools_session_id ON session_pools(session_id);
+    `
   }
 ];
 

@@ -21,6 +21,15 @@ const retentionHours = Number(process.env.RETENTION_HOURS || 24);
 const retentionSweepIntervalMs = Number(
   process.env.RETENTION_SWEEP_INTERVAL_MS || 15 * 60 * 1000
 );
+const playerTokenSecret = process.env.PLAYER_TOKEN_SECRET || "";
+const sessionCodeLength = Number(process.env.SESSION_CODE_LENGTH || 6);
+const minimumPlayersToLock = Number(process.env.MIN_PLAYERS_TO_LOCK || 4);
+const contributorPoolSize = Number(process.env.CONTRIBUTOR_POOL_SIZE || 8);
+const contributorGuessCount = Number(process.env.CONTRIBUTOR_GUESS_COUNT || 3);
+
+if (env === "production" && !playerTokenSecret) {
+  throw new Error("PLAYER_TOKEN_SECRET is required in production.");
+}
 
 module.exports = {
   env,
@@ -31,6 +40,11 @@ module.exports = {
   dataDir,
   databasePath,
   retentionHours,
-  retentionSweepIntervalMs
+  retentionSweepIntervalMs,
+  playerTokenSecret,
+  sessionCodeLength,
+  minimumPlayersToLock,
+  contributorPoolSize,
+  contributorGuessCount
 };
 

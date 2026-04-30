@@ -1,0 +1,426 @@
+const express = require("express");
+const crypto = require("crypto");
+const config = require("../config");
+const {
+  createSession,
+  getSessionById,
+  createPlayer,
+  upsertPlayerFacts,
+  transitionSessionState,
+  getSubmittedPlayersBySessionId,
+  upsertSessionPool,
+  getSessionPoolBySessionId,
+  getPlayersBySessionId,
+  getPlayersByIds,
+  getPuzzleRunBySessionId
+} = require("../db/repositories");
+const { signToken, verifyToken, extractBearerToken } = require("../auth/token");
+const { buildPoolSelection } = require("../domain/poolSelection");
+const { enqueueGeneration, isGenerationInFlight } = require("../services/generationWorker");
+
+const router = express.Router();
+
+const ADVANCE_STATE_MAP = {
+  PUZZLE_A: "PUZZLE_B",
+  PUZZLE_B: "REVEAL",
+  REVEAL: "DONE"
+};
+
+function parseJson(value, fallback) {
+  if (!value) {
+    return fallback;
+  }
+
+  try {
+    return JSON.parse(value);
+  } catch (_error) {
+    return fallback;
+  }
+}
+
+function makeErrorResponse(res, statusCode, message) {
+  return res.status(statusCode).json({
+    error: message
+  });
+}
+
+function getAuthPayload(req) {
+  const rawToken = extractBearerToken(req.headers.authorization);
+  if (!rawToken) {
+    return null;
+  }
+
+  try {
+    return verifyToken(rawToken);
+  } catch (_error) {
+    return null;
+  }
+}
+
+function ensureFacilitator(req, res, sessionId) {
+  const payload = getAuthPayload(req);
+
+  if (!payload || payload.role !== "facilitator" || payload.sessionId !== sessionId) {
+    makeErrorResponse(res, 401, "Facilitator authorization is required.");
+    return null;
+  }
+
+  return payload;
+}
+
+function ensurePlayer(req, res, sessionId) {
+  const payload = getAuthPayload(req);
+
+  if (!payload || payload.role !== "player" || payload.sessionId !== sessionId) {
+    makeErrorResponse(res, 401, "Player authorization is required.");
+    return null;
+  }
+
+  return payload;
+}
+
+function makeSessionCode() {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes = crypto.randomBytes(config.sessionCodeLength);
+  let code = "";
+
+  for (let index = 0; index < config.sessionCodeLength; index += 1) {
+    code += alphabet[bytes[index] % alphabet.length];
+  }
+
+  return code;
+}
+
+async function createSessionWithUniqueCode() {
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    try {
+      return createSession({
+        code: makeSessionCode()
+      });
+    } catch (error) {
+      if (!String(error.message).includes("UNIQUE")) {
+        throw error;
+      }
+    }
+  }
+
+  throw new Error("Unable to create session code.");
+}
+
+router.post("/sessions", async (_req, res) => {
+  try {
+    const session = await createSessionWithUniqueCode();
+    const facilitatorToken = signToken({
+      role: "facilitator",
+      sessionId: session.id
+    });
+
+    res.status(201).json({
+      session_id: session.id,
+      code: session.code,
+      state: session.state,
+      facilitator_token: facilitatorToken
+    });
+  } catch (error) {
+    makeErrorResponse(res, 500, error.message);
+  }
+});
+
+router.post("/sessions/:id/join", (req, res) => {
+  const sessionId = req.params.id;
+  const session = getSessionById(sessionId);
+  if (!session) {
+    return makeErrorResponse(res, 404, "Session not found.");
+  }
+
+  if (session.state !== "LOBBY") {
+    return makeErrorResponse(res, 409, "Session is no longer accepting joins.");
+  }
+
+  try {
+    const player = createPlayer({
+      sessionId,
+      displayName: req.body?.display_name ?? null
+    });
+    const playerToken = signToken({
+      role: "player",
+      sessionId,
+      playerId: player.id
+    });
+
+    return res.status(201).json({
+      session_id: sessionId,
+      player_id: player.id,
+      player_token: playerToken
+    });
+  } catch (error) {
+    return makeErrorResponse(res, 400, error.message);
+  }
+});
+
+router.patch("/sessions/:id/players/me", (req, res) => {
+  const sessionId = req.params.id;
+  const auth = ensurePlayer(req, res, sessionId);
+  if (!auth) {
+    return;
+  }
+
+  const session = getSessionById(sessionId);
+  if (!session) {
+    return makeErrorResponse(res, 404, "Session not found.");
+  }
+
+  if (session.state !== "LOBBY") {
+    return makeErrorResponse(res, 409, "Facts can only be edited during LOBBY.");
+  }
+
+  try {
+    const player = upsertPlayerFacts({
+      sessionId,
+      playerId: auth.playerId,
+      factA: req.body?.fact_a,
+      factB: req.body?.fact_b,
+      factC: req.body?.fact_c,
+      factARaw: req.body?.fact_a_raw ?? null,
+      factADisplay: req.body?.fact_a_display ?? null,
+      factBRaw: req.body?.fact_b_raw ?? null,
+      factBDisplay: req.body?.fact_b_display ?? null,
+      factCRaw: req.body?.fact_c_raw ?? null,
+      factCDisplay: req.body?.fact_c_display ?? null
+    });
+
+    return res.json({
+      player_id: player.id,
+      submitted_at: player.submitted_at
+    });
+  } catch (error) {
+    return makeErrorResponse(res, 400, error.message);
+  }
+});
+
+router.post("/sessions/:id/lock", (req, res) => {
+  const sessionId = req.params.id;
+  const auth = ensureFacilitator(req, res, sessionId);
+  if (!auth) {
+    return;
+  }
+
+  const session = getSessionById(sessionId);
+  if (!session) {
+    return makeErrorResponse(res, 404, "Session not found.");
+  }
+
+  if (session.state !== "LOBBY") {
+    return makeErrorResponse(res, 409, "Session can only be locked from LOBBY.");
+  }
+
+  const submittedPlayers = getSubmittedPlayersBySessionId(sessionId);
+  if (submittedPlayers.length < config.minimumPlayersToLock) {
+    return makeErrorResponse(
+      res,
+      409,
+      `At least ${config.minimumPlayersToLock} submitted players are required to lock.`
+    );
+  }
+
+  try {
+    const selection = buildPoolSelection({
+      sessionId,
+      eligiblePlayerIds: submittedPlayers.map((player) => player.id)
+    });
+
+    upsertSessionPool({
+      sessionId,
+      poolPlayerIds: selection.poolPlayerIds,
+      secretContributorIds: selection.secretContributorIds,
+      n: selection.n,
+      k: selection.k,
+      orderSeed: selection.seed
+    });
+
+    const updatedSession = transitionSessionState({
+      sessionId,
+      nextState: "LOCKED"
+    });
+
+    return res.json({
+      session_id: updatedSession.id,
+      state: updatedSession.state,
+      pool_size: selection.n,
+      contributor_guess_count: selection.k
+    });
+  } catch (error) {
+    return makeErrorResponse(res, 409, error.message);
+  }
+});
+
+router.post("/sessions/:id/generate", (req, res) => {
+  const sessionId = req.params.id;
+  const auth = ensureFacilitator(req, res, sessionId);
+  if (!auth) {
+    return;
+  }
+
+  const session = getSessionById(sessionId);
+  if (!session) {
+    return makeErrorResponse(res, 404, "Session not found.");
+  }
+
+  if (session.state === "GENERATING") {
+    return res.status(202).json({
+      session_id: sessionId,
+      state: session.state,
+      status: "already_generating"
+    });
+  }
+
+  if (["PUZZLE_A", "PUZZLE_B", "REVEAL", "DONE"].includes(session.state)) {
+    return res.json({
+      session_id: sessionId,
+      state: session.state,
+      status: "already_generated"
+    });
+  }
+
+  if (session.state !== "LOCKED") {
+    return makeErrorResponse(res, 409, "Session must be LOCKED before generation.");
+  }
+
+  const sessionPool = getSessionPoolBySessionId(sessionId);
+  if (!sessionPool) {
+    return makeErrorResponse(res, 409, "Session pool missing. Lock session again.");
+  }
+
+  try {
+    const updatedSession = transitionSessionState({
+      sessionId,
+      nextState: "GENERATING"
+    });
+    enqueueGeneration(sessionId);
+
+    return res.status(202).json({
+      session_id: updatedSession.id,
+      state: updatedSession.state,
+      status: "queued"
+    });
+  } catch (error) {
+    return makeErrorResponse(res, 409, error.message);
+  }
+});
+
+router.post("/sessions/:id/advance", (req, res) => {
+  const sessionId = req.params.id;
+  const auth = ensureFacilitator(req, res, sessionId);
+  if (!auth) {
+    return;
+  }
+
+  const session = getSessionById(sessionId);
+  if (!session) {
+    return makeErrorResponse(res, 404, "Session not found.");
+  }
+
+  const nextState = ADVANCE_STATE_MAP[session.state];
+  if (!nextState) {
+    return makeErrorResponse(
+      res,
+      409,
+      `Session cannot advance from state ${session.state}.`
+    );
+  }
+
+  try {
+    const updatedSession = transitionSessionState({
+      sessionId,
+      nextState
+    });
+
+    return res.json({
+      session_id: updatedSession.id,
+      state: updatedSession.state
+    });
+  } catch (error) {
+    return makeErrorResponse(res, 409, error.message);
+  }
+});
+
+router.get("/sessions/:id", (req, res) => {
+  const sessionId = req.params.id;
+  const auth = ensureFacilitator(req, res, sessionId);
+  if (!auth) {
+    return;
+  }
+
+  const session = getSessionById(sessionId);
+  if (!session) {
+    return makeErrorResponse(res, 404, "Session not found.");
+  }
+
+  const allPlayers = getPlayersBySessionId(sessionId);
+  const submittedPlayers = getSubmittedPlayersBySessionId(sessionId);
+  const sessionPool = getSessionPoolBySessionId(sessionId);
+
+  return res.json({
+    session_id: session.id,
+    code: session.code,
+    state: session.state,
+    total_players: allPlayers.length,
+    submitted_players: submittedPlayers.length,
+    submission_percentage:
+      allPlayers.length === 0 ? 0 : Math.round((submittedPlayers.length / allPlayers.length) * 100),
+    pool_size: sessionPool?.n ?? null,
+    generation_in_flight: isGenerationInFlight(sessionId)
+  });
+});
+
+router.get("/sessions/:id/player", (req, res) => {
+  const sessionId = req.params.id;
+  const auth = ensurePlayer(req, res, sessionId);
+  if (!auth) {
+    return;
+  }
+
+  const session = getSessionById(sessionId);
+  if (!session) {
+    return makeErrorResponse(res, 404, "Session not found.");
+  }
+
+  const puzzleRun = getPuzzleRunBySessionId(sessionId);
+  const sessionPool = getSessionPoolBySessionId(sessionId);
+  const poolPlayerIds = parseJson(sessionPool?.pool_player_ids, []);
+  const poolPlayers = getPlayersByIds(poolPlayerIds);
+  const secretContributorIds = parseJson(puzzleRun?.secret_contributor_ids, []);
+
+  const playerChoices = poolPlayers.map((player) => ({
+    player_id: player.id,
+    display_name: player.display_name || `Player ${player.id.slice(0, 6)}`
+  }));
+
+  return res.json({
+    session_id: session.id,
+    state: session.state,
+    puzzle:
+      puzzleRun == null
+        ? null
+        : {
+            paragraphs: {
+              A: puzzleRun.paragraph_a_text,
+              B: puzzleRun.paragraph_b_text,
+              C: puzzleRun.paragraph_c_text,
+              D: puzzleRun.paragraph_d_text
+            },
+            player_choices: playerChoices
+          },
+    reveal:
+      session.state === "REVEAL" || session.state === "DONE"
+        ? {
+            real_label: puzzleRun?.real_label ?? null,
+            secret_contributor_ids: secretContributorIds
+          }
+        : null
+  });
+});
+
+module.exports = {
+  sessionsRouter: router
+};

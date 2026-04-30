@@ -4,6 +4,7 @@ const config = require("./config");
 const { log, requestLogger } = require("./logger");
 const { initializeDatabase, closeDatabase } = require("./db/database");
 const { startRetentionJob } = require("./jobs/retention");
+const { sessionsRouter } = require("./routes/sessions");
 
 const app = express();
 initializeDatabase();
@@ -11,6 +12,7 @@ const retentionTimer = startRetentionJob();
 
 app.use(express.json());
 app.use(requestLogger);
+app.use(sessionsRouter);
 
 app.get("/api/health", (_req, res) => {
   res.json({
