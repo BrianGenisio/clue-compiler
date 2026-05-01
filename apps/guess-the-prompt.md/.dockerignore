@@ -1,0 +1,9 @@
+**/node_modules
+backend/data
+*.sqlite
+.env
+.git
+.gitignore
+deploy-droplet.sh
+setup-caddy-https.sh
+*.md

@@ -1,0 +1,45 @@
+# DigitalOcean App Platform — Clue Compiler (guess-the-prompt)
+#
+# Before apply:
+# 1. Replace github.repo with your GitHub org/repo (monorepo containing this folder).
+# 2. After first deploy, add SECRET env vars in the DO dashboard (do not commit them):
+#    PLAYER_TOKEN_SECRET (required), OPENAI_API_KEY (optional), etc.
+# 3. SQLite needs exactly ONE instance and the disk below. Do not scale horizontally.
+#
+# Create / update: doctl apps create --spec .do/app.yaml   OR  DO UI → Create App → From spec
+#
+name: clue-compiler
+region: lon
+
+services:
+  - name: web
+    github:
+      repo: YOUR_GITHUB_ORG/YOUR_REPO_NAME
+      branch: main
+      deploy_on_push: true
+    dockerfile_path: Dockerfile
+    source_dir: apps/guess-the-prompt.md
+    http_port: 8080
+    instance_count: 1
+    instance_size_slug: basic-xxs
+    health_check:
+      http_path: /api/health
+      initial_delay_seconds: 15
+      period_seconds: 10
+      timeout_seconds: 5
+      success_threshold: 1
+      failure_threshold: 3
+    disks:
+      - name: sqlite-data
+        mount_path: /data
+        size_gb: 1
+    envs:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_PATH
+        value: /data/guess-the-prompt.sqlite
+      - key: LOG_LEVEL
+        value: info
+      # Use mock until you set OPENAI_API_KEY as a secret in the dashboard:
+      - key: GENERATION_PROVIDER
+        value: mock
