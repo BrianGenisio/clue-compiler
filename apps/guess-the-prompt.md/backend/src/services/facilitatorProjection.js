@@ -62,6 +62,64 @@ function buildDecoyLines(puzzleRun, rationales) {
   }));
 }
 
+function setsEqualAsSets(left, right) {
+  if (left.size !== right.size) {
+    return false;
+  }
+  for (const value of left) {
+    if (!right.has(value)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function buildRevealGuessLeaders({ votes, realLabel, secretContributorIds, allPlayers }) {
+  const secretSet = new Set(secretContributorIds);
+  const nameById = new Map(
+    allPlayers.map((player) => [player.id, player.display_name || shortPlayerLabel(player.id)])
+  );
+
+  const correctPuzzleA = [];
+  const correctPuzzleB = [];
+  const correctBoth = [];
+
+  for (const row of votes) {
+    const playerId = row.player_id;
+    const displayName = nameById.get(playerId) || shortPlayerLabel(playerId);
+    const aOk = Boolean(row.puzzle_a_choice && row.puzzle_a_choice === realLabel);
+    const ids = parseJson(row.puzzle_b_choices, null);
+    const choiceSet = Array.isArray(ids) && ids.length === 3 ? new Set(ids) : null;
+    const bOk =
+      choiceSet != null &&
+      choiceSet.size === 3 &&
+      secretSet.size === 3 &&
+      setsEqualAsSets(choiceSet, secretSet);
+
+    const entry = { player_id: playerId, display_name: displayName };
+    if (aOk) {
+      correctPuzzleA.push(entry);
+    }
+    if (bOk) {
+      correctPuzzleB.push(entry);
+    }
+    if (aOk && bOk) {
+      correctBoth.push(entry);
+    }
+  }
+
+  const byName = (a, b) => String(a.display_name).localeCompare(String(b.display_name));
+  correctPuzzleA.sort(byName);
+  correctPuzzleB.sort(byName);
+  correctBoth.sort(byName);
+
+  return {
+    correct_puzzle_a: correctPuzzleA,
+    correct_puzzle_b: correctPuzzleB,
+    correct_both: correctBoth
+  };
+}
+
 function buildFacilitatorProjectorPayload({
   sessionId,
   session,
@@ -105,9 +163,14 @@ function buildFacilitatorProjectorPayload({
     (session.state === "REVEAL" || session.state === "DONE")
   ) {
     const secretIds = parseJson(puzzleRun.secret_contributor_ids, []);
+    const secretSet = new Set(secretIds);
     const secretPlayers = getPlayersByIds(secretIds);
     const artifact = getLatestFinalGenerationArtifactBySessionId(sessionId);
     const rationales = parseJson(artifact?.decoy_rationale_json, null);
+
+    const poolIdsForReveal = sessionPool ? parseJson(sessionPool.pool_player_ids, []) : [];
+    const nonContributorIds = poolIdsForReveal.filter((playerId) => !secretSet.has(playerId));
+    const poolNonContributors = getPlayersByIds(nonContributorIds);
 
     const realParagraph =
       puzzleRun[PARAGRAPH_KEYS[puzzleRun.real_label]] || "";
@@ -125,7 +188,22 @@ function buildFacilitatorProjectorPayload({
         },
         clause_bullets: buildClauseBullets(player)
       })),
-      decoys: buildDecoyLines(puzzleRun, rationales)
+      decoys: buildDecoyLines(puzzleRun, rationales),
+      pool_non_contributors: poolNonContributors.map((player) => ({
+        player_id: player.id,
+        display_name: player.display_name || shortPlayerLabel(player.id),
+        facts: {
+          fact_a: player.fact_a,
+          fact_b: player.fact_b,
+          fact_c: player.fact_c
+        }
+      })),
+      guess_leaders: buildRevealGuessLeaders({
+        votes,
+        realLabel: puzzleRun.real_label,
+        secretContributorIds: secretIds,
+        allPlayers
+      })
     };
   }
 

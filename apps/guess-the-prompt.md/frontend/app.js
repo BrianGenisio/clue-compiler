@@ -356,7 +356,7 @@ function renderProjectorShell(sessionId, data, token, codeHint, reloadSession) {
 
   const voteSidebar =
     data.vote_tallies != null
-      ? renderVoteSidebar(data.vote_tallies)
+      ? renderVoteSidebar(data.vote_tallies, data.pool_roster)
       : '<aside class="vote-sidebar"><h3>Live votes</h3><p style="color:var(--muted);font-size:0.85rem;">Available during puzzle phases.</p></aside>';
 
   const timerHtml =
@@ -454,7 +454,21 @@ function renderProjectorTestBanner(sessionId, testModeFromApi) {
   `;
 }
 
-function renderVoteSidebar(tallies) {
+function renderVoteSidebar(tallies, poolRoster = []) {
+  const idToName = new Map(
+    (poolRoster || []).map((row) => [
+      row.player_id,
+      row.display_name || `Player ${String(row.player_id).replace(/-/g, "").slice(0, 6)}`
+    ])
+  );
+
+  function displayNameForPoolPlayer(playerId) {
+    if (idToName.has(playerId)) {
+      return idToName.get(playerId);
+    }
+    return `Player ${String(playerId).replace(/-/g, "").slice(0, 6)}`;
+  }
+
   const h = tallies.puzzle_a_histogram || { A: 0, B: 0, C: 0, D: 0 };
   const rows = ["A", "B", "C", "D"]
     .map((label) => {
@@ -473,10 +487,12 @@ function renderVoteSidebar(tallies) {
 
   const combos = (tallies.puzzle_b_top_combos || [])
     .slice(0, 8)
-    .map(
-      (c) =>
-        `<li>${escapeHtml(c.count)}× ${c.player_ids.map((id) => id.slice(0, 8)).join(", ")}</li>`
-    )
+    .map((c) => {
+      const names = (c.player_ids || [])
+        .map((id) => escapeHtml(displayNameForPoolPlayer(id)))
+        .join(" · ");
+      return `<li>${escapeHtml(String(c.count))}× ${names}</li>`;
+    })
     .join("");
 
   const part = tallies.participation || {};
@@ -523,7 +539,7 @@ function renderPhaseMain(sessionId, data, token) {
   }
 
   if (state === "DONE") {
-    return renderDone();
+    return renderDone(data);
   }
 
   return `<p>Unknown state: ${escapeHtml(state)}</p>`;
@@ -683,6 +699,46 @@ function renderPuzzleB(data) {
   `;
 }
 
+function renderRevealGuessLeadersSection(gl) {
+  if (!gl) {
+    return "";
+  }
+  const a = gl.correct_puzzle_a || [];
+  const b = gl.correct_puzzle_b || [];
+  const both = gl.correct_both || [];
+  if (a.length === 0 && b.length === 0 && both.length === 0) {
+    return "";
+  }
+
+  const listOrEmpty = (items, emptyPhrase) =>
+    items.length > 0
+      ? `<ul class="guess-leader-list">${items
+          .map((x) => `<li>${escapeHtml(x.display_name)}</li>`)
+          .join("")}</ul>`
+      : `<p class="guess-leader-empty">${escapeHtml(emptyPhrase)}</p>`;
+
+  return `
+    <section class="reveal-guess-leaders">
+      <h3 class="phase-title">Who guessed it?</h3>
+      <p class="reveal-section-lead">From submitted votes: Puzzle A = winning letter; Puzzle B = exact contributor trio (order does not matter).</p>
+      <div class="guess-leader-grid">
+        <div class="guess-leader-card guess-leader-card--both">
+          <h4>Both A &amp; B</h4>
+          ${listOrEmpty(both, "Nobody got both.")}
+        </div>
+        <div class="guess-leader-card">
+          <h4>Puzzle A correct</h4>
+          ${listOrEmpty(a, "Nobody picked the winning letter.")}
+        </div>
+        <div class="guess-leader-card">
+          <h4>Puzzle B exact trio</h4>
+          ${listOrEmpty(b, "Nobody matched all three contributors.")}
+        </div>
+      </div>
+    </section>
+  `;
+}
+
 function renderReveal(data) {
   const rev = data.reveal;
   if (!rev) {
@@ -711,6 +767,37 @@ function renderReveal(data) {
     )
     .join("");
 
+  const poolNonContributors = rev.pool_non_contributors || [];
+  const othersHtml =
+    poolNonContributors.length > 0
+      ? `
+    <section class="reveal-extras">
+      <h3 class="phase-title">Mystery crew — not in the real paragraph</h3>
+      <p class="reveal-section-lead">These people were on the puzzle roster; their facts were not woven into the winning composite (decoys pulled from other threads).</p>
+      ${poolNonContributors
+        .map((p) => {
+          const facts = p.facts || {};
+          const rows = [
+            ["A — sounds fake but true", facts.fact_a],
+            ["B — weird skill or habit", facts.fact_b],
+            ["C — place, food, or almost-happened", facts.fact_c]
+          ]
+            .filter(([, text]) => text != null && String(text).trim().length > 0)
+            .map(
+              ([label, text]) =>
+                `<li><span class="fact-chip">${escapeHtml(label)}</span> ${escapeHtml(text)}</li>`
+            )
+            .join("");
+          return `
+        <div class="contributor-block contributor-block-muted">
+          <h4>${escapeHtml(p.display_name)}</h4>
+          <ul class="reveal-fact-list">${rows}</ul>
+        </div>`;
+        })
+        .join("")}
+    </section>`
+      : "";
+
   const realPara = rev.real_paragraph_text || "";
 
   return `
@@ -722,22 +809,26 @@ function renderReveal(data) {
       <h3 style="margin-top:0;">Real paragraph</h3>
       <p style="font-size:1.15rem;line-height:1.5;">${escapeHtml(realPara)}</p>
     </section>
+    ${renderRevealGuessLeadersSection(rev.guess_leaders)}
     <h3 class="phase-title">Contributors &amp; facts</h3>
     ${contributors}
     <div class="decoy-list">
       <h3>Decoy one-liners</h3>
       ${decoys}
     </div>
+    ${othersHtml}
     <div class="advance-bar">
       <button type="button" class="btn btn-primary" id="btn-advance">End on thank-you slide</button>
     </div>
   `;
 }
 
-function renderDone() {
+function renderDone(data) {
+  const leaders = renderRevealGuessLeadersSection(data?.reveal?.guess_leaders);
   return `
     <div class="done-screen">
       <h2>Thank you</h2>
+      ${leaders}
       <p>That’s a wrap for this round. Applause, optional one-liner about how the model was prompted, then clear the room.</p>
       <p style="margin-top:1.5rem;"><a class="btn" href="#/">Start a new session</a></p>
     </div>
@@ -977,7 +1068,7 @@ function renderPlayerShell(sessionId, data, token) {
             : state === "REVEAL"
               ? renderPlayerReveal(data)
               : state === "DONE"
-                ? renderPlayerDone()
+                ? renderPlayerDone(data)
                 : `<p class="player-hint">State: ${escapeHtml(state)}</p>`;
 
   render(`
@@ -1130,26 +1221,200 @@ function renderPlayerPuzzleB(data) {
   `;
 }
 
+function renderPlayerVoteRecap(data) {
+  const rev = data.reveal;
+  const votes = data.my_votes || {};
+  const puzzle = data.puzzle;
+  if (!rev || !rev.real_label) {
+    return "";
+  }
+
+  const truthIds = new Set((rev.secret_contributors || []).map((c) => c.player_id));
+  const nameById = new Map(
+    (puzzle?.player_choices || []).map((row) => [row.player_id, row.display_name])
+  );
+
+  const myA = votes.puzzle_a;
+  const myB = Array.isArray(votes.puzzle_b) ? votes.puzzle_b : [];
+  const myBSet = new Set(myB);
+
+  const aCorrect = typeof myA === "string" && myA.length > 0 && myA === rev.real_label;
+  const bCorrect =
+    myBSet.size === 3 &&
+    truthIds.size === 3 &&
+    [...myBSet].every((id) => truthIds.has(id));
+
+  const bOverlap =
+    myBSet.size > 0 ? [...myBSet].filter((id) => truthIds.has(id)).length : 0;
+
+  const aLine =
+    typeof myA === "string" && myA.length > 0
+      ? `You chose paragraph <strong>${escapeHtml(myA)}</strong>.`
+      : "You did not lock in a choice for Puzzle A.";
+
+  const aPill = !myA
+    ? `<span class="player-result-pill player-result-pill--skip">No vote</span>`
+    : aCorrect
+      ? `<span class="player-result-pill player-result-pill--ok">Correct</span>`
+      : `<span class="player-result-pill player-result-pill--miss">Not quite</span>`;
+
+  const bNames =
+    myB.length > 0
+      ? myB
+          .map((id) => escapeHtml(nameById.get(id) || `Player ${String(id).replace(/-/g, "").slice(0, 6)}`))
+          .join(", ")
+      : null;
+
+  const bLine =
+    myB.length === 3
+      ? `You picked <strong>${bNames}</strong>.`
+      : myB.length > 0
+        ? `You picked only ${myB.length} name(s) before the reveal — roster was <strong>${bNames}</strong>.`
+        : "You did not submit a full Puzzle B pick (three names).";
+
+  const bPill =
+    myB.length < 3
+      ? `<span class="player-result-pill player-result-pill--skip">Incomplete</span>`
+      : bCorrect
+        ? `<span class="player-result-pill player-result-pill--ok">Exact trio</span>`
+        : `<span class="player-result-pill player-result-pill--miss">Not the trio</span>`;
+
+  const bHint =
+    myB.length === 3 && !bCorrect && truthIds.size > 0
+      ? `<p class="player-vote-recap-hint">${bOverlap} of 3 names matched the real contributors.</p>`
+      : "";
+
+  let toneClass = "player-vote-recap--neutral";
+  let bannerHtml = "";
+
+  if (aCorrect && bCorrect) {
+    toneClass = "player-vote-recap--perfect";
+    bannerHtml = `
+      <div class="player-reveal-perfect-banner" role="status">
+        <p class="player-reveal-perfect-title">You nailed both rounds</p>
+        <p class="player-reveal-perfect-sub">Right paragraph and the exact three contributors.</p>
+      </div>`;
+  } else if (aCorrect || bCorrect) {
+    toneClass = "player-vote-recap--partial";
+    bannerHtml = `
+      <div class="player-reveal-partial-banner" role="status">
+        <p class="player-reveal-partial-title">Strong round</p>
+        <p class="player-reveal-partial-sub">${
+          aCorrect ? "Puzzle A was spot on." : "Puzzle B was spot on."
+        } Keep the streak next time on the other puzzle.</p>
+      </div>`;
+  }
+
+  return `
+    <section class="player-vote-recap ${toneClass}" aria-label="Your picks">
+      ${bannerHtml}
+      <h2 class="player-reveal-h2">Your picks</h2>
+      <div class="player-pick-card">
+        <div class="player-pick-card-head">
+          <span class="player-pick-label">Puzzle A</span>
+          ${aPill}
+        </div>
+        <p class="player-pick-body">${aLine}</p>
+      </div>
+      <div class="player-pick-card">
+        <div class="player-pick-card-head">
+          <span class="player-pick-label">Puzzle B</span>
+          ${bPill}
+        </div>
+        <p class="player-pick-body">${bLine}</p>
+        ${bHint}
+      </div>
+    </section>`;
+}
+
 function renderPlayerReveal(data) {
   const rev = data.reveal;
   const puzzle = data.puzzle?.paragraphs;
-  if (!rev || !puzzle) {
+  if (!rev || !puzzle || !rev.real_label) {
     return "<p>Reveal loading…</p>";
   }
 
-  const realText = puzzle[rev.real_label] || "";
+  const recap = renderPlayerVoteRecap(data);
+  const realText = rev.real_paragraph_text || puzzle[rev.real_label] || "";
+
+  const contributors = (rev.secret_contributors || [])
+    .map((c) => {
+      const bullets = (c.clause_bullets || [])
+        .map(
+          (b) =>
+            `<li><strong>${escapeHtml(b.fact_key)}</strong> — ${escapeHtml(b.text)}</li>`
+        )
+        .join("");
+      return `
+        <div class="contributor-block contributor-block-compact">
+          <h4>${escapeHtml(c.display_name)}</h4>
+          <ul class="reveal-fact-list">${bullets}</ul>
+        </div>`;
+    })
+    .join("");
+
+  const decoys = (rev.decoys || [])
+    .map(
+      (d) => `
+      <div class="player-decoy-line"><strong>${escapeHtml(d.label)}</strong> — ${escapeHtml(d.one_liner)}</div>
+    `
+    )
+    .join("");
+
+  const poolNon = rev.pool_non_contributors || [];
+  const othersHtml =
+    poolNon.length > 0
+      ? `
+    <h2 class="player-reveal-h2">Also in the pool</h2>
+    <p class="player-hint">Their facts were not in the winning composite:</p>
+    ${poolNon
+      .map((p) => {
+        const f = p.facts || {};
+        const lines = [
+          ["A", f.fact_a],
+          ["B", f.fact_b],
+          ["C", f.fact_c]
+        ]
+          .filter(([, t]) => t != null && String(t).trim().length > 0)
+          .map(
+            ([lab, t]) =>
+              `<li><strong>${escapeHtml(lab)}</strong> — ${escapeHtml(t)}</li>`
+          )
+          .join("");
+        return `
+        <div class="contributor-block contributor-block-compact">
+          <h4>${escapeHtml(p.display_name)}</h4>
+          <ul class="reveal-fact-list">${lines}</ul>
+        </div>`;
+      })
+      .join("")}`
+      : "";
 
   return `
     <h1 class="player-title">Reveal</h1>
+    ${recap}
     <p class="reveal-big">${escapeHtml(rev.real_label)} was the real paragraph.</p>
-    <p class="player-para">${escapeHtml(realText)}</p>
-    <p class="player-hint">The three secret contributors were chosen by the server before generation — see the projector for the full breakdown.</p>
+    <div class="player-para player-reveal-real">${escapeHtml(realText)}</div>
+    <h2 class="player-reveal-h2">Secret contributors</h2>
+    ${
+      contributors ||
+      '<p class="player-hint">Contributor breakdown is still loading.</p>'
+    }
+    ${
+      decoys
+        ? `<h2 class="player-reveal-h2">Decoy one-liners</h2><div class="player-decoy-list">${decoys}</div>`
+        : ""
+    }
+    ${othersHtml}
+    <p class="player-hint player-reveal-foot">The facilitator will advance when the room is ready.</p>
   `;
 }
 
-function renderPlayerDone() {
+function renderPlayerDone(data) {
+  const recap = renderPlayerVoteRecap(data);
   return `
     <h1 class="player-title">Thanks for playing</h1>
+    ${recap}
     <p class="player-hint">You can close this tab.</p>
     <p><a class="btn touch-target" href="#/play">Join another session</a></p>
   `;

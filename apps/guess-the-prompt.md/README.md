@@ -154,7 +154,7 @@ The static app drives the full onsite projector flow (P0–P2 below). Open the a
 | **U-04** | **Generate** only when `LOCKED`; spinner + copy in `GENERATING` |
 | **U-05** | **PUZZLE_A**: four paragraphs **A–D**, large type; **local timer** overlay (default 5:00, reset per puzzle phase) |
 | **U-06** | **PUZZLE_B**: same four paragraphs + **pool roster** (8 or fewer; anonymous fallback names) |
-| **U-07** | **REVEAL**: winning letter, real paragraph, **three contributors** with fact lines + template “clause” hints, **decoy one-liners** (from stored rationale) |
+| **U-07** | **REVEAL**: winning letter, real paragraph, **three contributors** with fact lines + template “clause” hints, **decoy one-liners**, then **pool roster players not in the composite** (their A/B/C facts) |
 | **U-08** | **Advance** only when allowed; illegal transitions handled by API (button after each phase) |
 
 ### P1
@@ -172,7 +172,7 @@ The static app drives the full onsite projector flow (P0–P2 below). Open the a
 
 ### Facilitator API extras
 
-`GET /sessions/:id` includes: `minimum_players_to_lock`, `puzzle` (paragraphs; **`real_label` only in `REVEAL` / `DONE`**), `pool_roster`, `reveal` (in `REVEAL` / `DONE`), `vote_tallies` (from `PUZZLE_A` onward), `generation_error`.
+`GET /sessions/:id` includes: `minimum_players_to_lock`, `puzzle` (paragraphs; **`real_label` only in `REVEAL` / `DONE`**), `pool_roster`, `reveal` (in `REVEAL` / `DONE`; includes **`pool_non_contributors`**, **`guess_leaders`** — who got A, B, or both right from stored votes), `vote_tallies` (from `PUZZLE_A` onward), `generation_error`.
 
 ## Player UI (Step 8)
 
@@ -189,7 +189,7 @@ Players open **`#/play`**, enter the **session code** (same as facilitator heade
 
 - `GET /sessions/lookup?code=` — resolve code to `session_id` (no auth)
 - `POST /sessions/:id/join` — `{ display_name? }` → `player_id`, `player_token`
-- `GET /sessions/:id/player` — bearer player token; `me`, `my_votes`, `puzzle`, `reveal` (when applicable)
+- `GET /sessions/:id/player` — bearer player token; `me`, `my_votes`, `puzzle`, `reveal` (in **REVEAL** / **DONE**, same shape as facilitator: contributors, decoys, `pool_non_contributors`, real paragraph text)
 - `PATCH /sessions/:id/players/me` — save facts (`fact_a`, `fact_b`, `fact_c`); validation errors in `field_errors`
 - `POST /sessions/:id/votes/a` — `{ choice: "A"|…|"D" }` in `PUZZLE_A` (votes can be changed until advance)
 - `POST /sessions/:id/votes/b` — `{ player_ids: [uuid×3] }` in `PUZZLE_B`

@@ -466,6 +466,110 @@ a {
   font-size: 1.05rem;
 }
 
+.reveal-extras {
+  margin-top: 2rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--border);
+}
+
+.reveal-guess-leaders {
+  margin-top: 2rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--border);
+  max-width: 60rem;
+}
+
+.guess-leader-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1rem;
+  margin-top: 0.75rem;
+}
+
+@media (max-width: 900px) {
+  .guess-leader-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.guess-leader-card {
+  padding: 1rem 1.1rem;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.guess-leader-card h4 {
+  margin: 0 0 0.65rem;
+  font-size: 0.95rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.guess-leader-card--both {
+  border-color: rgba(76, 175, 122, 0.55);
+  background: linear-gradient(
+    165deg,
+    rgba(76, 175, 122, 0.14),
+    rgba(91, 159, 212, 0.08)
+  );
+  box-shadow: 0 0 0 1px rgba(76, 175, 122, 0.2);
+}
+
+.guess-leader-card--both h4 {
+  color: var(--success);
+}
+
+.guess-leader-list {
+  margin: 0;
+  padding-left: 1.2rem;
+  font-size: 1.05rem;
+  line-height: 1.5;
+}
+
+.guess-leader-list li {
+  margin: 0.25rem 0;
+}
+
+.guess-leader-empty {
+  margin: 0;
+  font-size: 0.95rem;
+  color: var(--muted);
+  font-style: italic;
+}
+
+.reveal-section-lead {
+  margin: 0 0 1.25rem;
+  max-width: 52rem;
+  color: var(--muted);
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+.contributor-block-muted {
+  border-style: dashed;
+  opacity: 0.95;
+}
+
+.reveal-fact-list {
+  margin: 0;
+  padding-left: 1.25rem;
+  line-height: 1.55;
+}
+
+.reveal-fact-list li {
+  margin: 0.35rem 0;
+}
+
+.fact-chip {
+  display: inline-block;
+  min-width: 14rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
 /* Advance bar */
 .advance-bar {
   display: flex;
@@ -521,6 +625,15 @@ a {
   color: var(--muted);
   line-height: 1.55;
   font-size: 1.1rem;
+}
+
+.done-screen:has(.reveal-guess-leaders) {
+  max-width: 62rem;
+}
+
+.done-screen .reveal-guess-leaders {
+  text-align: left;
+  margin: 0 auto 1.75rem;
 }
 
 /* Vote sidebar */
@@ -954,4 +1067,180 @@ a {
   font-weight: 700;
   margin: 0 0 1rem;
   color: var(--success);
+}
+
+.player-reveal-h2 {
+  font-size: 1.1rem;
+  font-weight: 700;
+  margin: 1.35rem 0 0.5rem;
+  line-height: 1.25;
+}
+
+.player-reveal-real {
+  margin-bottom: 0.25rem;
+}
+
+.contributor-block-compact {
+  padding: 0.75rem 0.9rem;
+  margin-bottom: 0.85rem;
+  font-size: 0.92rem;
+}
+
+.contributor-block-compact h4 {
+  font-size: 1rem;
+  margin: 0 0 0.45rem;
+}
+
+.player-decoy-list {
+  margin-bottom: 0.5rem;
+}
+
+.player-decoy-line {
+  padding: 0.45rem 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
+.player-reveal-foot {
+  margin-top: 1.25rem;
+}
+
+/* Player reveal — your picks & scoring */
+.player-vote-recap {
+  margin-bottom: 1.35rem;
+  padding: 1rem 1rem 1.1rem;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.player-vote-recap--perfect {
+  border-color: var(--success);
+  background: linear-gradient(
+    160deg,
+    rgba(76, 175, 122, 0.18),
+    rgba(91, 159, 212, 0.1)
+  );
+  box-shadow: 0 0 0 1px rgba(76, 175, 122, 0.35);
+  animation: player-recap-glow 2.2s ease-in-out infinite alternate;
+}
+
+.player-vote-recap--partial {
+  border-color: var(--warn);
+  background: rgba(212, 165, 52, 0.1);
+}
+
+.player-vote-recap--neutral {
+  opacity: 0.98;
+}
+
+@keyframes player-recap-glow {
+  from {
+    box-shadow: 0 0 0 1px rgba(76, 175, 122, 0.25);
+  }
+
+  to {
+    box-shadow: 0 0 22px rgba(76, 175, 122, 0.35);
+  }
+}
+
+.player-reveal-perfect-banner,
+.player-reveal-partial-banner {
+  margin: 0 0 1rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: 10px;
+  text-align: center;
+}
+
+.player-reveal-perfect-banner {
+  background: rgba(76, 175, 122, 0.22);
+  border: 1px solid rgba(76, 175, 122, 0.55);
+}
+
+.player-reveal-partial-banner {
+  background: rgba(212, 165, 52, 0.15);
+  border: 1px solid rgba(212, 165, 52, 0.45);
+}
+
+.player-reveal-perfect-title,
+.player-reveal-partial-title {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: var(--success);
+}
+
+.player-reveal-partial-title {
+  color: var(--warn);
+}
+
+.player-reveal-perfect-sub,
+.player-reveal-partial-sub {
+  margin: 0.35rem 0 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.player-pick-card {
+  margin-top: 0.65rem;
+  padding: 0.65rem 0.75rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.player-pick-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.35rem;
+}
+
+.player-pick-label {
+  font-weight: 700;
+  font-size: 0.95rem;
+}
+
+.player-pick-body {
+  margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+
+.player-vote-recap-hint {
+  margin: 0.45rem 0 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.player-result-pill {
+  flex-shrink: 0;
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 0.2rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+}
+
+.player-result-pill--ok {
+  color: var(--success);
+  border-color: rgba(76, 175, 122, 0.65);
+  background: rgba(76, 175, 122, 0.12);
+}
+
+.player-result-pill--miss {
+  color: var(--danger);
+  border-color: rgba(201, 76, 76, 0.5);
+  background: rgba(201, 76, 76, 0.1);
+}
+
+.player-result-pill--skip {
+  color: var(--muted);
+  border-color: var(--border);
+  background: rgba(15, 20, 25, 0.35);
 }

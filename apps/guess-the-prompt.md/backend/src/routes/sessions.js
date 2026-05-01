@@ -12,7 +12,6 @@ const {
   upsertSessionPool,
   getSessionPoolBySessionId,
   getPlayersBySessionId,
-  getPlayersByIds,
   getPuzzleRunBySessionId,
   upsertVoteA,
   upsertVoteB,
@@ -617,13 +616,18 @@ router.get("/sessions/:id/player", (req, res) => {
 
   const puzzleRun = getPuzzleRunBySessionId(sessionId);
   const sessionPool = getSessionPoolBySessionId(sessionId);
-  const poolPlayerIds = parseJson(sessionPool?.pool_player_ids, []);
-  const poolPlayers = getPlayersByIds(poolPlayerIds);
-  const secretContributorIds = parseJson(puzzleRun?.secret_contributor_ids, []);
+  const allPlayersForProjection = getPlayersBySessionId(sessionId);
+  const projector = buildFacilitatorProjectorPayload({
+    sessionId,
+    session,
+    allPlayers: allPlayersForProjection,
+    puzzleRun,
+    sessionPool
+  });
 
-  const playerChoices = poolPlayers.map((player) => ({
-    player_id: player.id,
-    display_name: player.display_name || `Player ${player.id.slice(0, 6)}`
+  const playerChoices = (projector.pool_roster || []).map((row) => ({
+    player_id: row.player_id,
+    display_name: row.display_name
   }));
 
   const self = getPlayerById(auth.playerId);
@@ -660,13 +664,7 @@ router.get("/sessions/:id/player", (req, res) => {
             },
             player_choices: playerChoices
           },
-    reveal:
-      session.state === "REVEAL" || session.state === "DONE"
-        ? {
-            real_label: puzzleRun?.real_label ?? null,
-            secret_contributor_ids: secretContributorIds
-          }
-        : null
+    reveal: projector.reveal
   });
 });
 
