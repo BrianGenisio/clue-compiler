@@ -37,7 +37,16 @@ function getPlayerPollSignature(data) {
       : data.multi_round.allows_game_rating
         ? "1"
         : "0";
-  return `${data.state}|${puzzleReady ? "p" : "n"}|r:${ratingKey}|a:${a}|b:${bJson}|pr:${pr}|pool:${pool}|gr:${gr}`;
+  const mrCur = Number(data.multi_round?.current_round) || 1;
+  const mrTot = Number(data.multi_round?.total_rounds) || 1;
+  return `${data.state}|${puzzleReady ? "p" : "n"}|r:${ratingKey}|a:${a}|b:${bJson}|pr:${pr}|pool:${pool}|gr:${gr}|mr:${mrCur}/${mrTot}`;
+}
+
+function roundBadgeHtml(multiRound) {
+  const cur = Number(multiRound?.current_round) || 1;
+  const tot = Number(multiRound?.total_rounds) || 1;
+  const label = `Round ${cur} of ${tot}`;
+  return `<span class="round-badge">${escapeHtml(label)}</span>`;
 }
 
 function renderPriorRoundsFactsBlock(roster, { heading } = {}) {
@@ -482,6 +491,7 @@ function renderProjectorShell(sessionId, data, token, codeHint, reloadSession) {
         <div class="brand">Clue Compiler — projector</div>
         <div class="session-meta">
           <span>Code <span class="session-code">${escapeHtml(code)}</span></span>
+          ${roundBadgeHtml(data.multi_round)}
           <span class="state-pill">${escapeHtml(state || String(data.state ?? ""))}</span>
           ${headerGenerate}
           <button type="button" class="btn btn-ghost" id="btn-copy-url">Copy join URL</button>
@@ -914,7 +924,7 @@ function renderReveal(data) {
       ? `
     <section class="reveal-extras">
       <h3 class="phase-title">Mystery crew — not in the real paragraph</h3>
-      <p class="reveal-section-lead">These people were on the puzzle roster; their facts were not woven into the winning composite (decoys pulled from other threads).</p>
+      <p class="reveal-section-lead">These people were on the puzzle roster; their facts were not woven into the winning composite. Wrong answers used invented details, not other players' facts.</p>
       ${poolNonContributors
         .map((p) => {
           const facts = p.facts || {};
@@ -1235,7 +1245,10 @@ function renderPlayerShell(sessionId, data, token, reloadPlayer) {
     <div class="player-shell">
       <header class="player-header">
         <span class="player-brand">Clue Compiler</span>
-        <span class="state-pill player-state-pill">${escapeHtml(state)}</span>
+        <div class="player-header-meta">
+          ${roundBadgeHtml(data.multi_round)}
+          <span class="state-pill player-state-pill">${escapeHtml(state)}</span>
+        </div>
       </header>
       <main class="player-main">${main}</main>
     </div>

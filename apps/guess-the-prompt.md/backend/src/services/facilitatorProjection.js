@@ -61,7 +61,7 @@ function buildDecoyLines(puzzleRun, rationales) {
     paragraph_preview: String(puzzleRun[PARAGRAPH_KEYS[label]] || "").slice(0, 120),
     one_liner:
       list[index] ||
-      `Paragraph ${label} was built as a decoy using alternate threads from the pool.`
+      `Paragraph ${label} was built as a decoy using invented details (not taken from players' facts).`
   }));
 }
 

@@ -33,23 +33,11 @@ function buildGenerationInputBundle({ poolPlayers, secretContributors, k, sessio
     facts: [player.fact_a, player.fact_b, player.fact_c]
   }));
 
-  const distractorFacts = poolPlayers
-    .filter((player) => !truthContributorIds.has(player.id))
-    .flatMap((player) => [player.fact_a, player.fact_b, player.fact_c])
-    .filter(Boolean)
-    .slice(0, 9);
-
   return {
     session_id: sessionId,
     k,
     truthContributors,
-    truthContributorIds: [...truthContributorIds],
-    distractorFacts,
-    contributor_pool: poolPlayers.map((player) => ({
-      player_id: player.id,
-      display_name: player.display_name || null,
-      facts: [player.fact_a, player.fact_b, player.fact_c]
-    }))
+    truthContributorIds: [...truthContributorIds]
   };
 }
 

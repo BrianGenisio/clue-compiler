@@ -206,6 +206,22 @@ a {
   letter-spacing: 0.12em;
 }
 
+.round-badge {
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 0.2rem 0.55rem;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.projector-header .round-badge {
+  color: var(--text);
+  font-size: 0.85rem;
+}
+
 .state-pill {
   padding: 0.2rem 0.6rem;
   border-radius: 999px;
@@ -837,6 +853,14 @@ a {
 .player-brand {
   font-weight: 700;
   font-size: 1rem;
+}
+
+.player-header-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
 }
 
 .player-state-pill {

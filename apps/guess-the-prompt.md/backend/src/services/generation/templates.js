@@ -24,17 +24,19 @@ function buildRealPrompt({ truthContributors, k }) {
   ].join("\n");
 }
 
-function buildDecoyPrompt({ distractorFacts }) {
+function buildDecoyPrompt({ k }) {
   return [
     "Write exactly three decoy paragraphs with ids DECOY_1, DECOY_2, DECOY_3.",
     "Rules:",
     "- Each paragraph is 55 to 95 words.",
-    "- Same tone and style as REAL.",
-    "- Must not be satisfiable by only the truth contributor facts.",
-    "- Ground decoys in these distractor facts or synthetic details.",
+    "- Same tone and style as REAL (cryptic, fair-sounding icebreaker composite).",
+    "- Every concrete detail must be invented. Do not use any fact from a real participant in this session.",
+    "- Do not quote, paraphrase, or echo distinctive beats from the Truth contributor facts you wrote for REAL (avoid overlapping hobbies, places, objects, pets, milestones, mishaps, or unusual specifics).",
+    `- Must not be satisfiable using only those truth facts; each decoy should mislead toward different invented threads while staying disjoint from the real composite.`,
+    "- Invent fresh domains unrelated to the truth set (e.g. different pastimes, travel habits, household quirks, imaginary collections) so listeners cannot match decoys to people they know from the room.",
     "- No proper names, no job titles, no obvious company trademarks.",
-    "Distractor facts:",
-    distractorFacts.map((fact) => `- ${JSON.stringify(fact)}`).join("\n")
+    `- If useful, imply about K=${k} anonymous voices, but only with wholly fictional specifics.`,
+    'In "decoy_rationale", give three short notes explaining how each decoy stays synthetic and avoids the truth facts.'
   ].join("\n");
 }
 

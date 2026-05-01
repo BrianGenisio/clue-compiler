@@ -31,8 +31,8 @@ function createMockRealParagraph(truthContributors) {
 function createMockDecoyParagraph(index) {
   const variants = [
     "A decoy wanders through rooftop rehearsals, midnight mapmaking, and theatrical weather predictions before ending in a made-up airport confession that sounds specific but cannot map cleanly to the true trio. It sprinkles in polished details about lantern parades and coded postcards, then pivots to a fabricated memory that feels emotional while remaining disconnected from the actual truth set.",
-    "This false lead mixes imaginary ferry rescues, a weekend obsession with antique alarms, and a fabricated ritual of narrating elevator rides, making it vivid while drifting away from the grounded source facts. The paragraph sounds plausible because each sentence lands with concrete texture, yet the clues are intentionally stitched from distractors and invented motifs that do not satisfy the hidden contributor bundle.",
-    "Another misdirection combines invented moonlit contests, synthetic travel mishaps, and an impossible household experiment with citrus smoke, creating a coherent tone that imitates truth without matching the selected contributors. It hints at confidence and pattern recognition, but every anchor detail is either synthetic or pulled from non-selected players, so the surface logic collapses when tested against the real trio."
+    "This false lead mixes imaginary ferry rescues, a weekend obsession with antique alarms, and a fabricated ritual of narrating elevator rides, making it vivid while drifting away from any real player's facts. The paragraph sounds plausible because each sentence lands with concrete texture, yet every clue is invented and does not satisfy the hidden contributor bundle.",
+    "Another misdirection combines invented moonlit contests, synthetic travel mishaps, and an impossible household experiment with citrus smoke, creating a coherent tone that imitates truth without matching the selected contributors. Every anchor detail is synthetic, so the surface logic collapses when tested against the real trio."
   ];
 
   return variants[index];
