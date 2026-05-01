@@ -2,3 +2,6 @@ backend/node_modules
 backend/.env
 backend/data
 
+# Load test outputs (contain JWTs)
+**/loadtest-tokens*.json
+
