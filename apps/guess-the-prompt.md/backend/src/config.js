@@ -26,13 +26,24 @@ const sessionCodeLength = Number(process.env.SESSION_CODE_LENGTH || 6);
 const minimumPlayersToLock = Number(process.env.MIN_PLAYERS_TO_LOCK || 4);
 const contributorPoolSize = Number(process.env.CONTRIBUTOR_POOL_SIZE || 8);
 const contributorGuessCount = Number(process.env.CONTRIBUTOR_GUESS_COUNT || 3);
-const generationProvider = process.env.GENERATION_PROVIDER || "mock";
 const generationTimeoutMs = Number(process.env.GENERATION_TIMEOUT_MS || 60000);
 const generationMaxRetries = Number(process.env.GENERATION_MAX_RETRIES || 2);
 const generationPayloadVersion = process.env.GENERATION_PAYLOAD_VERSION || "v1";
 const generationSelfCheckEnabled = process.env.GENERATION_SELF_CHECK_ENABLED !== "false";
-const openaiApiKey = process.env.OPENAI_API_KEY || "";
+const openaiApiKey = (process.env.OPENAI_API_KEY || "").trim();
 const openaiModel = process.env.OPENAI_MODEL || "gpt-4.1-mini";
+
+const envGenerationProvider = (process.env.GENERATION_PROVIDER || "").trim().toLowerCase();
+let generationProvider;
+if (envGenerationProvider === "mock" || envGenerationProvider === "openai") {
+  generationProvider = envGenerationProvider;
+} else if (envGenerationProvider) {
+  generationProvider = envGenerationProvider;
+} else if (openaiApiKey) {
+  generationProvider = "openai";
+} else {
+  generationProvider = "mock";
+}
 const factNormalizationEnabled = process.env.FACT_NORMALIZATION_ENABLED === "true";
 const factBlocklistTerms = (process.env.FACT_BLOCKLIST_TERMS || "slur-placeholder")
   .split(",")

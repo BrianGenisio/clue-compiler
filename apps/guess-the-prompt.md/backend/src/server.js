@@ -18,7 +18,9 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     env: config.env,
-    session_test_mode: config.allowSessionTestMode
+    session_test_mode: config.allowSessionTestMode,
+    generation_provider: config.generationProvider,
+    openai_configured: Boolean(config.openaiApiKey)
   });
 });
 
@@ -31,8 +33,23 @@ app.get("*", (_req, res) => {
 const server = app.listen(config.port, () => {
   log("info", "server_started", {
     env: config.env,
-    port: config.port
+    port: config.port,
+    generation_provider: config.generationProvider,
+    openai_configured: Boolean(config.openaiApiKey)
   });
+
+  if (config.openaiApiKey && config.generationProvider === "mock") {
+    log("warn", "openai_key_ignored_using_mock", {
+      hint:
+        "GENERATION_PROVIDER is set to mock. Set GENERATION_PROVIDER=openai or remove GENERATION_PROVIDER from .env to use OpenAI."
+    });
+  }
+
+  if (config.generationProvider === "openai" && !config.openaiApiKey) {
+    log("warn", "openai_provider_without_key", {
+      hint: "GENERATION_PROVIDER=openai but OPENAI_API_KEY is empty — paragraph generation will fall back to mock templates."
+    });
+  }
 });
 
 function shutdown(signal) {

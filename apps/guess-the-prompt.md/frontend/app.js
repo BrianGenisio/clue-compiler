@@ -325,6 +325,12 @@ async function renderProjector(sessionId) {
     try {
       const data = await api(`/sessions/${sessionId}`, { token });
       maybeStartPhaseTimer(normalizeSessionState(data.state));
+
+      const lockModalOpen = document.getElementById("lock-overlay") != null;
+      if (lockModalOpen && normalizeSessionState(data.state) === "LOBBY") {
+        return;
+      }
+
       renderProjectorShell(sessionId, data, token, stored.code, load);
     } catch (e) {
       render(`
