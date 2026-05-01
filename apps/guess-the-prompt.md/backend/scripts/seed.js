@@ -46,6 +46,7 @@ function seed() {
 
   savePuzzleRun({
     sessionId: session.id,
+    roundIndex: 1,
     poolPlayerIds: playerIds,
     secretContributorIds: playerIds.slice(0, 3),
     k: 3,

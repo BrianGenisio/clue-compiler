@@ -23,7 +23,100 @@ function getPlayerPollSignature(data) {
     data.my_game_rating === null || data.my_game_rating === undefined
       ? ""
       : String(data.my_game_rating);
-  return `${data.state}|${puzzleReady ? "p" : "n"}|r:${ratingKey}`;
+  const pr = Array.isArray(data.prior_rounds_roster)
+    ? data.prior_rounds_roster.map((r) => r.player_id).join(",")
+    : "";
+  const pool = Array.isArray(data.puzzle?.player_choices)
+    ? data.puzzle.player_choices.map((c) => c.player_id).join(",")
+    : "";
+  const a = data.my_votes?.puzzle_a ?? "";
+  const bJson = JSON.stringify(data.my_votes?.puzzle_b ?? []);
+  const gr =
+    data.multi_round?.allows_game_rating === undefined
+      ? "x"
+      : data.multi_round.allows_game_rating
+        ? "1"
+        : "0";
+  return `${data.state}|${puzzleReady ? "p" : "n"}|r:${ratingKey}|a:${a}|b:${bJson}|pr:${pr}|pool:${pool}|gr:${gr}`;
+}
+
+function renderPriorRoundsFactsBlock(roster, { heading } = {}) {
+  if (!Array.isArray(roster) || roster.length === 0) {
+    return "";
+  }
+  const title =
+    heading ||
+    "Earlier rounds — facts from players who already finished a pool";
+  const cards = roster
+    .map((row) => {
+      const f = row.facts || {};
+      const lines = [
+        ["A", f.fact_a],
+        ["B", f.fact_b],
+        ["C", f.fact_c]
+      ]
+        .filter(([, t]) => t != null && String(t).trim().length > 0)
+        .map(
+          ([lab, t]) =>
+            `<p class="prior-fact-line"><span class="prior-fact-lab">${escapeHtml(lab)}</span> ${escapeHtml(t)}</p>`
+        )
+        .join("");
+      return `
+        <div class="prior-fact-card">
+          <h4 class="prior-fact-name">${escapeHtml(row.display_name || "Player")}</h4>
+          ${lines}
+        </div>`;
+    })
+    .join("");
+  return `
+    <section class="prior-rounds-block" aria-label="${escapeHtml(title)}">
+      <h3 class="prior-rounds-heading">${escapeHtml(title)}</h3>
+      <div class="prior-fact-grid">${cards}</div>
+    </section>`;
+}
+
+function renderEveryoneFactsSection(rows) {
+  if (!Array.isArray(rows) || rows.length === 0) {
+    return "";
+  }
+  const inner = rows
+    .map((row) => {
+      const f = row.facts || {};
+      const bits = [f.fact_a, f.fact_b, f.fact_c]
+        .filter((t) => t != null && String(t).trim().length > 0)
+        .map((t) => `<li>${escapeHtml(t)}</li>`)
+        .join("");
+      return `
+        <div class="contributor-block contributor-block-muted">
+          <h4>${escapeHtml(row.display_name || "Player")}</h4>
+          <ul class="reveal-fact-list">${bits}</ul>
+        </div>`;
+    })
+    .join("");
+  return `
+    <section class="reveal-extras">
+      <h3 class="phase-title">Everyone’s clues</h3>
+      <p class="reveal-section-lead">Every player who submitted before lock — full A/B/C facts.</p>
+      ${inner}
+    </section>`;
+}
+
+/** Pool names as chips (no facts). Optional heading; default for Puzzle A. */
+function renderThisRoundPoolNamesOnly(roster, { heading = "This round’s pool" } = {}) {
+  if (!Array.isArray(roster) || roster.length === 0) {
+    return "";
+  }
+  const chips = roster
+    .map(
+      (row) =>
+        `<div class="pool-name-chip">${escapeHtml(row.display_name || "Player")}</div>`
+    )
+    .join("");
+  return `
+    <section class="prior-rounds-block pool-names-only" aria-label="${escapeHtml(heading)}">
+      <h3 class="prior-rounds-heading">${escapeHtml(heading)}</h3>
+      <div class="pool-names-grid">${chips}</div>
+    </section>`;
 }
 
 function normalizeSessionState(raw) {
@@ -554,7 +647,7 @@ function renderPhaseMain(sessionId, data, token) {
   }
 
   if (state === "GENERATING") {
-    return renderGenerating();
+    return renderGenerating(data);
   }
 
   if (state === "PUZZLE_A") {
@@ -658,12 +751,16 @@ function renderLocked(sessionId, data) {
   `;
 }
 
-function renderGenerating() {
+function renderGenerating(data) {
+  const prior = renderPriorRoundsFactsBlock(data?.prior_rounds_roster, {
+    heading: "Earlier rounds — player facts"
+  });
   return `
     <div class="spinner-wrap">
       <div class="spinner" aria-hidden="true"></div>
       <p class="silly-copy">AI is compiling clues — give the room a grin while the riddle bakes.</p>
     </div>
+    ${prior}
   `;
 }
 
@@ -682,10 +779,16 @@ function renderPuzzleA(data) {
     `
     )
     .join("");
+  const poolNames = renderThisRoundPoolNamesOnly(data.pool_roster || []);
+  const prior = renderPriorRoundsFactsBlock(data.prior_rounds_roster, {
+    heading: "Earlier rounds — player facts"
+  });
 
   return `
     <h2 class="phase-title">Puzzle A — Which paragraph is the real composite?</h2>
     <div class="puzzle-grid">${cards}</div>
+    ${poolNames}
+    ${prior}
     <div class="advance-bar">
       <button type="button" class="btn btn-primary" id="btn-advance">Advance to Puzzle B</button>
       <span class="advance-hint">Local timer is a guide only (default ${PHASE_TIMER_SECONDS / 60} min).</span>
@@ -695,11 +798,9 @@ function renderPuzzleA(data) {
 
 function renderPuzzleB(data) {
   const p = data.puzzle?.paragraphs;
-  const roster = data.pool_roster || [];
   if (!p) {
     return "<p>No puzzle loaded.</p>";
   }
-
   const cards = ["A", "B", "C", "D"]
     .map(
       (label) => `
@@ -711,19 +812,18 @@ function renderPuzzleB(data) {
     )
     .join("");
 
-  const rosterHtml = roster
-    .map(
-      (r) => `
-      <div class="roster-card">${escapeHtml(r.display_name)}</div>
-    `
-    )
-    .join("");
+  const crew = renderThisRoundPoolNamesOnly(data.pool_roster || [], {
+    heading: "Mystery crew"
+  });
+  const prior = renderPriorRoundsFactsBlock(data.prior_rounds_roster, {
+    heading: "Earlier rounds — player facts"
+  });
 
   return `
     <h2 class="phase-title">Puzzle B — Pick the three contributors</h2>
     <div class="puzzle-grid">${cards}</div>
-    <h3 class="phase-title" style="font-size:1.2rem;margin-top:1.5rem;">Mystery crew (${roster.length})</h3>
-    <div class="roster-grid">${rosterHtml}</div>
+    ${crew}
+    ${prior}
     <div class="advance-bar">
       <button type="button" class="btn btn-primary" id="btn-advance">Advance to reveal</button>
     </div>
@@ -775,6 +875,16 @@ function renderReveal(data) {
   if (!rev) {
     return "<p>Reveal data not available.</p>";
   }
+
+  const mr = data.multi_round;
+  const intermediateMulti =
+    mr?.enabled && Number(mr.current_round) < Number(mr.total_rounds);
+  const advanceLabel = intermediateMulti
+    ? "Next round (generating)"
+    : "End on thank-you slide";
+  const advanceHint = intermediateMulti
+    ? `<p class="advance-hint" style="margin-top:0.5rem;">Per-round reveal — next up is a fresh puzzle for the following pool.</p>`
+    : "";
 
   const contributors = (rev.secret_contributors || [])
     .map((c) => {
@@ -848,18 +958,22 @@ function renderReveal(data) {
       ${decoys}
     </div>
     ${othersHtml}
+    ${renderEveryoneFactsSection(rev.all_submitted_player_facts)}
     <div class="advance-bar">
-      <button type="button" class="btn btn-primary" id="btn-advance">End on thank-you slide</button>
+      <button type="button" class="btn btn-primary" id="btn-advance">${escapeHtml(advanceLabel)}</button>
+      ${advanceHint}
     </div>
   `;
 }
 
 function renderDone(data) {
   const leaders = renderRevealGuessLeadersSection(data?.reveal?.guess_leaders);
+  const everyone = renderEveryoneFactsSection(data?.reveal?.all_submitted_player_facts);
   return `
     <div class="done-screen">
       <h2>Thank you</h2>
       ${leaders}
+      ${everyone}
       <p>That’s a wrap for this round. Applause, optional one-liner about how the model was prompted, then clear the room.</p>
       <p style="margin-top:1.5rem;"><a class="btn" href="#/">Start a new session</a></p>
     </div>
@@ -885,12 +999,21 @@ function wirePhaseActions(sessionId, data, token, reloadSession) {
     if (!root) {
       return;
     }
+    const poolSz = Number(data.contributor_pool_size) || 8;
+    const submitted = Number(data.submitted_players) || 0;
+    const defaultMulti = submitted > poolSz;
     root.innerHTML = `
       <div class="modal-overlay" id="lock-overlay" role="alertdialog" aria-modal="true" aria-labelledby="lock-title">
         <div class="modal-card" role="document">
           <h3 id="lock-title">Lock session?</h3>
           <p>No more edits to fun facts after this. Players stay joined for voting later.</p>
           <p class="modal-note">Use <strong>Lock</strong> to continue, or <strong>Cancel</strong> to stay in the lobby. Clicking outside this box does not lock the room.</p>
+          <p class="modal-note" style="margin-top:0.75rem;">
+            <label style="display:flex;gap:0.55rem;align-items:flex-start;cursor:pointer;">
+              <input type="checkbox" id="lock-multi-pool" ${defaultMulti ? "checked" : ""} style="margin-top:0.2rem;flex-shrink:0;" />
+              <span><strong>Multiple pool rounds</strong> — split the room into pools of about ${poolSz} for separate puzzles, then show everyone’s facts at the end. ${defaultMulti ? "On by default for this room size." : "Turn on if you want rounds even with a smaller group."}</span>
+            </label>
+          </p>
           <div class="modal-actions">
             <button type="button" class="btn btn-ghost" id="lock-cancel">Cancel</button>
             <button type="button" class="btn btn-danger" id="lock-confirm">Lock</button>
@@ -904,7 +1027,13 @@ function wirePhaseActions(sessionId, data, token, reloadSession) {
     $("lock-cancel")?.addEventListener("click", close);
     $("lock-confirm")?.addEventListener("click", async () => {
       try {
-        await api(`/sessions/${sessionId}/lock`, { method: "POST", token });
+        const chk = $("lock-multi-pool");
+        const multi_pool_rounds = chk ? chk.checked : false;
+        await api(`/sessions/${sessionId}/lock`, {
+          method: "POST",
+          token,
+          body: { multi_pool_rounds }
+        });
         close();
         await refreshAfterMutation();
       } catch (e) {
@@ -1153,12 +1282,14 @@ function renderPlayerWaitAfterLock(data) {
   const hasFacts = facts?.fact_a && facts?.fact_b && facts?.fact_c;
 
   if (data.state === "GENERATING") {
+    const prior = renderPriorRoundsFactsBlock(data.prior_rounds_roster);
     return `
       <div class="player-wait-gen">
         <div class="spinner" aria-hidden="true"></div>
         <p class="player-gen-copy">Hang tight — the room is compiling clues. This usually takes under a minute.</p>
         <p class="player-hint">You can keep this tab open; voting starts when the facilitator advances.</p>
       </div>
+      ${prior}
     `;
   }
 
@@ -1203,12 +1334,17 @@ function renderPlayerPuzzleA(data) {
     )
     .join("");
 
+  const pool = data.puzzle?.player_choices || [];
+  const poolNames = renderThisRoundPoolNamesOnly(pool);
+  const prior = renderPriorRoundsFactsBlock(data.prior_rounds_roster);
   return `
     <h1 class="player-title">Which paragraph is the real composite?</h1>
     <p class="player-hint">Tap a letter. You can change your vote until the facilitator advances.</p>
+    ${poolNames}
     <div class="vote-letter-row" role="group" aria-label="Choose A B C or D">${buttons}</div>
     <p id="vote-a-status" class="player-save-status" aria-live="polite"></p>
     <div class="player-para-list">${cards}</div>
+    ${prior}
   `;
 }
 
@@ -1239,6 +1375,7 @@ function renderPlayerPuzzleB(data) {
     )
     .join("");
 
+  const prior = renderPriorRoundsFactsBlock(data.prior_rounds_roster);
   return `
     <h1 class="player-title">Pick three contributors</h1>
     <p class="player-hint">Select exactly three names. Tap again to deselect. You can change until the facilitator advances.</p>
@@ -1249,12 +1386,16 @@ function renderPlayerPuzzleB(data) {
       <summary>Paragraphs (reference)</summary>
       <div class="player-para-list">${paras}</div>
     </details>
+    ${prior}
   `;
 }
 
 function renderPlayerGameRatingBlock(data) {
   const state = data.state;
-  if (state !== "REVEAL" && state !== "DONE") {
+  const ratingAllowed =
+    state === "DONE" ||
+    (state === "REVEAL" && (data.multi_round?.allows_game_rating ?? true));
+  if (!ratingAllowed) {
     return "";
   }
 
@@ -1469,16 +1610,19 @@ function renderPlayerReveal(data) {
         : ""
     }
     ${othersHtml}
+    ${renderEveryoneFactsSection(rev.all_submitted_player_facts)}
     <p class="player-hint player-reveal-foot">The facilitator will advance when the room is ready.</p>
   `;
 }
 
 function renderPlayerDone(data) {
   const recap = renderPlayerVoteRecap(data);
+  const everyone = renderEveryoneFactsSection(data?.reveal?.all_submitted_player_facts);
   return `
     <h1 class="player-title">Thanks for playing</h1>
     ${renderPlayerGameRatingBlock(data)}
     ${recap}
+    ${everyone}
     <p class="player-hint">You can close this tab.</p>
     <p><a class="btn touch-target" href="#/play">Join another session</a></p>
   `;

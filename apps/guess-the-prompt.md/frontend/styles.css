@@ -1300,3 +1300,68 @@ a {
   border-color: var(--border);
   background: rgba(15, 20, 25, 0.35);
 }
+
+.prior-rounds-block {
+  margin-top: 1.75rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--border);
+  max-width: 52rem;
+}
+
+.prior-rounds-heading {
+  margin: 0 0 0.75rem;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.prior-fact-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: 0.75rem;
+}
+
+.prior-fact-card {
+  padding: 0.65rem 0.75rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(15, 20, 25, 0.35);
+}
+
+.prior-fact-name {
+  margin: 0 0 0.4rem;
+  font-size: 0.95rem;
+}
+
+.prior-fact-line {
+  margin: 0.2rem 0 0;
+  font-size: 0.85rem;
+  line-height: 1.35;
+}
+
+.prior-fact-lab {
+  display: inline-block;
+  min-width: 1.1rem;
+  font-weight: 700;
+  color: var(--muted);
+  margin-right: 0.25rem;
+}
+
+.player-main .prior-rounds-heading {
+  font-size: 0.95rem;
+}
+
+.pool-names-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.pool-name-chip {
+  padding: 0.4rem 0.65rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(15, 20, 25, 0.35);
+  font-size: 0.92rem;
+  font-weight: 600;
+}

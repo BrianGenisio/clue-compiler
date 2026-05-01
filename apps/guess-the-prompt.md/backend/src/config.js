@@ -25,6 +25,8 @@ const playerTokenSecret = process.env.PLAYER_TOKEN_SECRET || "";
 const sessionCodeLength = Number(process.env.SESSION_CODE_LENGTH || 6);
 const minimumPlayersToLock = Number(process.env.MIN_PLAYERS_TO_LOCK || 4);
 const contributorPoolSize = Number(process.env.CONTRIBUTOR_POOL_SIZE || 8);
+/** Multi-round plans split evenly; no pool smaller than this unless we borrow players across rounds. */
+const contributorPoolMinPlayers = Number(process.env.CONTRIBUTOR_POOL_MIN_PLAYERS || 4);
 const contributorGuessCount = Number(process.env.CONTRIBUTOR_GUESS_COUNT || 3);
 const generationTimeoutMs = Number(process.env.GENERATION_TIMEOUT_MS || 60000);
 const generationMaxRetries = Number(process.env.GENERATION_MAX_RETRIES || 2);
@@ -74,6 +76,7 @@ module.exports = {
   sessionCodeLength,
   minimumPlayersToLock,
   contributorPoolSize,
+  contributorPoolMinPlayers,
   contributorGuessCount,
   generationProvider,
   generationTimeoutMs,

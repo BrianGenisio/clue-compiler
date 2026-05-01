@@ -16,7 +16,7 @@ const ALLOWED_TRANSITIONS = new Map([
   ["GENERATING", new Set(["PUZZLE_A", "LOCKED"])],
   ["PUZZLE_A", new Set(["PUZZLE_B"])],
   ["PUZZLE_B", new Set(["REVEAL"])],
-  ["REVEAL", new Set(["DONE"])],
+  ["REVEAL", new Set(["DONE", "GENERATING"])],
   ["DONE", new Set([])]
 ]);
 
@@ -51,11 +51,42 @@ function assertValidTransition(currentState, nextState) {
   }
 }
 
+/**
+ * Active puzzle_run / votes: current pool round while playing or revealing that round.
+ * DONE uses the last round (summary / thank-you).
+ */
+function resolveSessionRoundIndex(session) {
+  const tot = Number(session.pool_round_total) || 1;
+  if (session.state === "DONE") {
+    return tot;
+  }
+  return Number(session.pool_round_current) || 1;
+}
+
+/** Session-wide game rating (final segment only for multi-round). */
+function allowsGameRatings(session) {
+  if (session.state === "DONE") {
+    return true;
+  }
+  if (session.state !== "REVEAL") {
+    return false;
+  }
+  const multi = Number(session.multi_pool_rounds) === 1;
+  if (!multi) {
+    return true;
+  }
+  const cur = Number(session.pool_round_current) || 1;
+  const tot = Number(session.pool_round_total) || 1;
+  return cur >= tot;
+}
+
 module.exports = {
   SESSION_STATES,
   ALLOWED_TRANSITIONS,
   isSessionState,
   canTransition,
   assertSessionState,
-  assertValidTransition
+  assertValidTransition,
+  resolveSessionRoundIndex,
+  allowsGameRatings
 };

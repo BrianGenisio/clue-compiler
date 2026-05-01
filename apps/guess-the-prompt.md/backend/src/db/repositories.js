@@ -99,8 +99,9 @@ function transitionSessionState({ sessionId, nextState }) {
     updates.locked_at = timestamp;
   }
 
-  if (nextState === "GENERATING" && !updates.generation_started_at) {
+  if (nextState === "GENERATING") {
     updates.generation_started_at = timestamp;
+    updates.generation_completed_at = null;
   }
 
   if (nextState === "PUZZLE_A" && !updates.generation_completed_at) {
@@ -260,6 +261,7 @@ function upsertPlayerFacts({
 
 function savePuzzleRun({
   sessionId,
+  roundIndex = 1,
   poolPlayerIds,
   secretContributorIds,
   k,
@@ -296,6 +298,7 @@ function savePuzzleRun({
       INSERT INTO puzzle_runs (
         id,
         session_id,
+        round_index,
         pool_player_ids,
         secret_contributor_ids,
         k,
@@ -308,11 +311,12 @@ function savePuzzleRun({
         real_label,
         generation_payload_version,
         created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `
   ).run(
     id,
     sessionId,
+    roundIndex,
     serializeJson(poolPlayerIds, "pool_player_ids"),
     serializeJson(secretContributorIds, "secret_contributor_ids"),
     k,
@@ -327,12 +331,30 @@ function savePuzzleRun({
     createdAt
   );
 
-  return getPuzzleRunBySessionId(sessionId);
+  return getPuzzleRunBySessionAndRound(sessionId, roundIndex);
 }
 
+function getPuzzleRunBySessionAndRound(sessionId, roundIndex) {
+  const db = getDatabase();
+  return (
+    db
+      .prepare(
+        "SELECT * FROM puzzle_runs WHERE session_id = ? AND round_index = ? ORDER BY created_at DESC LIMIT 1"
+      )
+      .get(sessionId, roundIndex) || null
+  );
+}
+
+/** @deprecated use getPuzzleRunBySessionAndRound — kept for tests / callers passing single arg */
 function getPuzzleRunBySessionId(sessionId) {
   const db = getDatabase();
-  return db.prepare("SELECT * FROM puzzle_runs WHERE session_id = ?").get(sessionId) || null;
+  return (
+    db
+      .prepare(
+        "SELECT * FROM puzzle_runs WHERE session_id = ? ORDER BY round_index DESC, created_at DESC LIMIT 1"
+      )
+      .get(sessionId) || null
+  );
 }
 
 function upsertSessionPool({
@@ -397,7 +419,7 @@ function getSessionPoolBySessionId(sessionId) {
   return db.prepare("SELECT * FROM session_pools WHERE session_id = ?").get(sessionId) || null;
 }
 
-function upsertVoteA({ sessionId, playerId, choice }) {
+function upsertVoteA({ sessionId, playerId, choice, roundIndex }) {
   if (!VALID_PUZZLE_LABELS.has(choice)) {
     throw new Error("puzzle_a_choice must be one of A, B, C, D.");
   }
@@ -405,12 +427,13 @@ function upsertVoteA({ sessionId, playerId, choice }) {
   return upsertVote({
     sessionId,
     playerId,
+    roundIndex,
     puzzleAChoice: choice,
     puzzleBChoices: null
   });
 }
 
-function upsertVoteB({ sessionId, playerId, playerIds }) {
+function upsertVoteB({ sessionId, playerId, playerIds, roundIndex }) {
   if (!Array.isArray(playerIds) || playerIds.length !== 3) {
     throw new Error("puzzle_b_choices must contain exactly 3 player ids.");
   }
@@ -422,21 +445,23 @@ function upsertVoteB({ sessionId, playerId, playerIds }) {
   return upsertVote({
     sessionId,
     playerId,
+    roundIndex,
     puzzleAChoice: null,
     puzzleBChoices: playerIds
   });
 }
 
-function upsertVote({ sessionId, playerId, puzzleAChoice, puzzleBChoices }) {
+function upsertVote({ sessionId, playerId, roundIndex, puzzleAChoice, puzzleBChoices }) {
   const db = getDatabase();
   const timestamp = nowIso();
+  const ri = Number(roundIndex) || 1;
 
   db.prepare(
     `
       INSERT INTO votes (
-        id, session_id, player_id, puzzle_a_choice, puzzle_b_choices, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT (session_id, player_id)
+        id, session_id, player_id, round_index, puzzle_a_choice, puzzle_b_choices, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (session_id, player_id, round_index)
       DO UPDATE SET
         puzzle_a_choice = COALESCE(excluded.puzzle_a_choice, votes.puzzle_a_choice),
         puzzle_b_choices = COALESCE(excluded.puzzle_b_choices, votes.puzzle_b_choices),
@@ -446,21 +471,24 @@ function upsertVote({ sessionId, playerId, puzzleAChoice, puzzleBChoices }) {
     randomUUID(),
     sessionId,
     playerId,
+    ri,
     puzzleAChoice,
     puzzleBChoices ? serializeJson(puzzleBChoices, "puzzle_b_choices") : null,
     timestamp,
     timestamp
   );
 
-  return getVoteByPlayer(sessionId, playerId);
+  return getVoteByPlayer(sessionId, playerId, ri);
 }
 
-function getVoteByPlayer(sessionId, playerId) {
+function getVoteByPlayer(sessionId, playerId, roundIndex = 1) {
   const db = getDatabase();
   return (
     db
-      .prepare("SELECT * FROM votes WHERE session_id = ? AND player_id = ?")
-      .get(sessionId, playerId) || null
+      .prepare(
+        "SELECT * FROM votes WHERE session_id = ? AND player_id = ? AND round_index = ?"
+      )
+      .get(sessionId, playerId, roundIndex) || null
   );
 }
 
@@ -471,10 +499,53 @@ function getVotesBySessionId(sessionId) {
       `
         SELECT * FROM votes
         WHERE session_id = ?
-        ORDER BY updated_at ASC
+        ORDER BY round_index ASC, updated_at ASC
       `
     )
     .all(sessionId);
+}
+
+function getVotesBySessionAndRound(sessionId, roundIndex) {
+  const db = getDatabase();
+  return db
+    .prepare(
+      `
+        SELECT * FROM votes
+        WHERE session_id = ? AND round_index = ?
+        ORDER BY updated_at ASC
+      `
+    )
+    .all(sessionId, roundIndex);
+}
+
+function setSessionMultiRoundPlan({ sessionId, enabled, planRounds, totalRounds }) {
+  const db = getDatabase();
+  const planJson =
+    enabled && Array.isArray(planRounds) ? serializeJson(planRounds, "pool_round_plan") : null;
+  db.prepare(
+    `
+      UPDATE sessions
+      SET
+        multi_pool_rounds = ?,
+        pool_round_plan_json = ?,
+        pool_round_total = ?,
+        pool_round_current = 1
+      WHERE id = ?
+    `
+  ).run(enabled ? 1 : 0, planJson, totalRounds, sessionId);
+  return getSessionById(sessionId);
+}
+
+function bumpSessionPoolRound(sessionId) {
+  const db = getDatabase();
+  db.prepare(
+    `
+      UPDATE sessions
+      SET pool_round_current = pool_round_current + 1
+      WHERE id = ?
+    `
+  ).run(sessionId);
+  return getSessionById(sessionId);
 }
 
 function createGenerationArtifact({
@@ -537,6 +608,25 @@ function getLatestFinalGenerationArtifactBySessionId(sessionId) {
         `
       )
       .get(sessionId) || null
+  );
+}
+
+function getLatestFinalGenerationArtifactForPuzzleRun(puzzleRunId) {
+  if (!puzzleRunId) {
+    return null;
+  }
+  const db = getDatabase();
+  return (
+    db
+      .prepare(
+        `
+          SELECT * FROM generation_artifacts
+          WHERE puzzle_run_id = ?
+          ORDER BY created_at DESC
+          LIMIT 1
+        `
+      )
+      .get(puzzleRunId) || null
   );
 }
 
@@ -614,15 +704,20 @@ module.exports = {
   upsertPlayerFacts,
   savePuzzleRun,
   getPuzzleRunBySessionId,
+  getPuzzleRunBySessionAndRound,
   upsertSessionPool,
   getSessionPoolBySessionId,
   upsertVoteA,
   upsertVoteB,
   getVoteByPlayer,
   getVotesBySessionId,
+  getVotesBySessionAndRound,
+  setSessionMultiRoundPlan,
+  bumpSessionPoolRound,
   createGenerationArtifact,
   getGenerationArtifactById,
   getLatestFinalGenerationArtifactBySessionId,
+  getLatestFinalGenerationArtifactForPuzzleRun,
   upsertGameRating,
   getGameRatingByPlayer,
   getGameRatingHistogram

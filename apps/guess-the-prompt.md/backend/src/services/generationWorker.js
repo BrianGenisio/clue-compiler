@@ -5,7 +5,7 @@ const {
   getSessionPoolBySessionId,
   savePuzzleRun,
   createGenerationArtifact,
-  getPuzzleRunBySessionId,
+  getPuzzleRunBySessionAndRound,
   transitionSessionState
 } = require("../db/repositories");
 const { log } = require("../logger");
@@ -15,6 +15,12 @@ const inFlightSessions = new Set();
 const generationFailures = new Map();
 
 async function runGenerationJob(sessionId) {
+  const session = getSessionById(sessionId);
+  if (!session) {
+    throw new Error("Session not found.");
+  }
+  const roundIndex = Number(session.pool_round_current) || 1;
+
   const pool = getSessionPoolBySessionId(sessionId);
   if (!pool) {
     throw new Error("Session pool was not created before generation.");
@@ -59,6 +65,7 @@ async function runGenerationJob(sessionId) {
 
   const puzzleRun = savePuzzleRun({
     sessionId,
+    roundIndex,
     poolPlayerIds: parsedPoolIds,
     secretContributorIds: parsedSecretIds,
     k: pool.k,
@@ -87,7 +94,7 @@ async function runGenerationJob(sessionId) {
     nextState: "PUZZLE_A"
   });
 
-  return getPuzzleRunBySessionId(sessionId);
+  return getPuzzleRunBySessionAndRound(sessionId, roundIndex);
 }
 
 function enqueueGeneration(sessionId) {

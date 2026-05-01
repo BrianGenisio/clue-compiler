@@ -131,6 +131,85 @@ const migrations = [
       CREATE INDEX IF NOT EXISTS idx_session_game_ratings_session_id
         ON session_game_ratings(session_id);
     `
+  },
+  {
+    id: "005_multi_pool_rounds",
+    /** Inner BEGIN/COMMIT + PRAGMA foreign_keys — cannot nest inside db.transaction() */
+    skipOuterTransaction: true,
+    recordsSelfInSchemaMigrations: true,
+    sql: `
+      ALTER TABLE sessions ADD COLUMN multi_pool_rounds INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE sessions ADD COLUMN pool_round_plan_json TEXT;
+      ALTER TABLE sessions ADD COLUMN pool_round_current INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE sessions ADD COLUMN pool_round_total INTEGER NOT NULL DEFAULT 1;
+
+      PRAGMA foreign_keys = OFF;
+      BEGIN TRANSACTION;
+
+      CREATE TABLE puzzle_runs_new (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        round_index INTEGER NOT NULL DEFAULT 1,
+        pool_player_ids TEXT NOT NULL,
+        secret_contributor_ids TEXT NOT NULL,
+        k INTEGER NOT NULL CHECK (k >= 1),
+        n INTEGER NOT NULL CHECK (n >= 1),
+        paragraph_a_text TEXT NOT NULL,
+        paragraph_b_text TEXT NOT NULL,
+        paragraph_c_text TEXT NOT NULL,
+        paragraph_d_text TEXT NOT NULL,
+        order_seed INTEGER NOT NULL,
+        real_label TEXT NOT NULL CHECK (real_label IN ('A', 'B', 'C', 'D')),
+        generation_payload_version TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE (session_id, round_index)
+      );
+
+      INSERT INTO puzzle_runs_new (
+        id, session_id, round_index, pool_player_ids, secret_contributor_ids,
+        k, n, paragraph_a_text, paragraph_b_text, paragraph_c_text, paragraph_d_text,
+        order_seed, real_label, generation_payload_version, created_at
+      )
+      SELECT
+        id, session_id, 1, pool_player_ids, secret_contributor_ids,
+        k, n, paragraph_a_text, paragraph_b_text, paragraph_c_text, paragraph_d_text,
+        order_seed, real_label, generation_payload_version, created_at
+      FROM puzzle_runs;
+
+      DROP TABLE puzzle_runs;
+      ALTER TABLE puzzle_runs_new RENAME TO puzzle_runs;
+
+      CREATE TABLE votes_new (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+        round_index INTEGER NOT NULL DEFAULT 1,
+        puzzle_a_choice TEXT CHECK (puzzle_a_choice IN ('A', 'B', 'C', 'D')),
+        puzzle_b_choices TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE (session_id, player_id, round_index)
+      );
+
+      INSERT INTO votes_new (
+        id, session_id, player_id, round_index, puzzle_a_choice, puzzle_b_choices,
+        created_at, updated_at
+      )
+      SELECT
+        id, session_id, player_id, 1, puzzle_a_choice, puzzle_b_choices,
+        created_at, updated_at
+      FROM votes;
+
+      DROP TABLE votes;
+      ALTER TABLE votes_new RENAME TO votes;
+
+      CREATE INDEX IF NOT EXISTS idx_votes_session_id ON votes(session_id);
+
+      INSERT INTO schema_migrations (id, applied_at) VALUES ('005_multi_pool_rounds', datetime('now'));
+
+      COMMIT;
+      PRAGMA foreign_keys = ON;
+    `
   }
 ];
 

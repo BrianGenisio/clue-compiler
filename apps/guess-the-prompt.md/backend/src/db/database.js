@@ -33,16 +33,27 @@ function runMigrations(connection) {
       continue;
     }
 
-    const transaction = connection.transaction(() => {
+    if (migration.skipOuterTransaction) {
       connection.exec(migration.sql);
-      connection
-        .prepare(
-          "INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)"
-        )
-        .run(migration.id, new Date().toISOString());
-    });
+      if (!migration.recordsSelfInSchemaMigrations) {
+        connection
+          .prepare(
+            "INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)"
+          )
+          .run(migration.id, new Date().toISOString());
+      }
+    } else {
+      const transaction = connection.transaction(() => {
+        connection.exec(migration.sql);
+        connection
+          .prepare(
+            "INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)"
+          )
+          .run(migration.id, new Date().toISOString());
+      });
 
-    transaction();
+      transaction();
+    }
     log("info", "migration_applied", { migrationId: migration.id });
   }
 }

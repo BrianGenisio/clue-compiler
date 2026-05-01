@@ -1,10 +1,12 @@
 const {
   getPlayersByIds,
-  getVotesBySessionId,
-  getLatestFinalGenerationArtifactBySessionId,
-  getGameRatingHistogram
+  getVotesBySessionAndRound,
+  getLatestFinalGenerationArtifactForPuzzleRun,
+  getGameRatingHistogram,
+  getSubmittedPlayersBySessionId
 } = require("../db/repositories");
 const { buildVoteSummary } = require("./voteSummary");
+const { resolveSessionRoundIndex, allowsGameRatings } = require("../domain/sessionState");
 
 const PARAGRAPH_KEYS = {
   A: "paragraph_a_text",
@@ -75,6 +77,62 @@ function setsEqualAsSets(left, right) {
   return true;
 }
 
+function priorRoundPlayerIdSet(session) {
+  if (!session.multi_pool_rounds || !session.pool_round_plan_json) {
+    return new Set();
+  }
+  const plan = parseJson(session.pool_round_plan_json, []);
+  const cur = Number(session.pool_round_current) || 1;
+  const ids = new Set();
+  for (let r = 0; r < cur - 1 && r < plan.length; r += 1) {
+    for (const id of plan[r] || []) {
+      ids.add(id);
+    }
+  }
+  return ids;
+}
+
+function buildPriorRoundsRoster(session, allPlayers) {
+  const want = priorRoundPlayerIdSet(session);
+  if (want.size === 0) {
+    return [];
+  }
+  const byId = new Map(allPlayers.map((p) => [p.id, p]));
+  const rows = [];
+  for (const id of want) {
+    const p = byId.get(id);
+    if (!p) {
+      continue;
+    }
+    rows.push({
+      player_id: p.id,
+      display_name: p.display_name || shortPlayerLabel(p.id),
+      facts: {
+        fact_a: p.fact_a,
+        fact_b: p.fact_b,
+        fact_c: p.fact_c
+      }
+    });
+  }
+  rows.sort((a, b) => String(a.display_name).localeCompare(String(b.display_name)));
+  return rows;
+}
+
+function buildAllSubmittedFacts(sessionId) {
+  const submitted = getSubmittedPlayersBySessionId(sessionId);
+  return submitted
+    .map((p) => ({
+      player_id: p.id,
+      display_name: p.display_name || shortPlayerLabel(p.id),
+      facts: {
+        fact_a: p.fact_a,
+        fact_b: p.fact_b,
+        fact_c: p.fact_c
+      }
+    }))
+    .sort((a, b) => String(a.display_name).localeCompare(String(b.display_name)));
+}
+
 function buildRevealGuessLeaders({ votes, realLabel, secretContributorIds, allPlayers }) {
   const secretSet = new Set(secretContributorIds);
   const nameById = new Map(
@@ -128,7 +186,8 @@ function buildFacilitatorProjectorPayload({
   puzzleRun,
   sessionPool
 }) {
-  const votes = getVotesBySessionId(sessionId);
+  const roundIdx = resolveSessionRoundIndex(session);
+  const votes = getVotesBySessionAndRound(sessionId, roundIdx);
   const summary = buildVoteSummary(votes, allPlayers.length);
 
   let puzzle = null;
@@ -152,10 +211,20 @@ function buildFacilitatorProjectorPayload({
   if (sessionPool) {
     const poolIds = parseJson(sessionPool.pool_player_ids, []);
     const poolPlayers = getPlayersByIds(poolIds);
-    pool_roster = poolPlayers.map((player) => ({
-      player_id: player.id,
-      display_name: player.display_name || shortPlayerLabel(player.id)
-    }));
+    pool_roster = poolPlayers.map((player) => {
+      const row = {
+        player_id: player.id,
+        display_name: player.display_name || shortPlayerLabel(player.id)
+      };
+      if (session.state === "REVEAL" || session.state === "DONE") {
+        row.facts = {
+          fact_a: player.fact_a,
+          fact_b: player.fact_b,
+          fact_c: player.fact_c
+        };
+      }
+      return row;
+    });
   }
 
   let reveal = null;
@@ -166,7 +235,7 @@ function buildFacilitatorProjectorPayload({
     const secretIds = parseJson(puzzleRun.secret_contributor_ids, []);
     const secretSet = new Set(secretIds);
     const secretPlayers = getPlayersByIds(secretIds);
-    const artifact = getLatestFinalGenerationArtifactBySessionId(sessionId);
+    const artifact = getLatestFinalGenerationArtifactForPuzzleRun(puzzleRun.id);
     const rationales = parseJson(artifact?.decoy_rationale_json, null);
 
     const poolIdsForReveal = sessionPool ? parseJson(sessionPool.pool_player_ids, []) : [];
@@ -204,7 +273,10 @@ function buildFacilitatorProjectorPayload({
         realLabel: puzzleRun.real_label,
         secretContributorIds: secretIds,
         allPlayers
-      })
+      }),
+      ...(allowsGameRatings(session)
+        ? { all_submitted_player_facts: buildAllSubmittedFacts(sessionId) }
+        : {})
     };
   }
 
@@ -217,7 +289,7 @@ function buildFacilitatorProjectorPayload({
       puzzle_b_top_combos: summary.puzzle_b_top_combos.slice(0, 12),
       participation: summary.participation
     };
-    if (session.state === "REVEAL" || session.state === "DONE") {
+    if (allowsGameRatings(session)) {
       const { histogram, submission_count: ratingSubmissionCount } =
         getGameRatingHistogram(sessionId);
       vote_tallies.rating_histogram = histogram;
@@ -225,11 +297,28 @@ function buildFacilitatorProjectorPayload({
     }
   }
 
+  const multiRound =
+    session.multi_pool_rounds != null && Number(session.multi_pool_rounds) === 1;
+
+  const prior_rounds_roster =
+    multiRound &&
+    ["PUZZLE_A", "PUZZLE_B", "GENERATING", "REVEAL"].includes(session.state) &&
+    (Number(session.pool_round_current) || 1) > 1
+      ? buildPriorRoundsRoster(session, allPlayers)
+      : null;
+
   return {
     puzzle,
     pool_roster,
     reveal,
-    vote_tallies
+    vote_tallies,
+    multi_round: {
+      enabled: multiRound,
+      current_round: Number(session.pool_round_current) || 1,
+      total_rounds: Number(session.pool_round_total) || 1,
+      allows_game_rating: allowsGameRatings(session)
+    },
+    prior_rounds_roster
   };
 }
 

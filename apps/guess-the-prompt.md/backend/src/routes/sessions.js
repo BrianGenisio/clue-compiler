@@ -12,17 +12,24 @@ const {
   upsertSessionPool,
   getSessionPoolBySessionId,
   getPlayersBySessionId,
-  getPuzzleRunBySessionId,
+  getPuzzleRunBySessionAndRound,
   upsertVoteA,
   upsertVoteB,
-  getVotesBySessionId,
+  getVotesBySessionAndRound,
   getVoteByPlayer,
+  setSessionMultiRoundPlan,
+  bumpSessionPoolRound,
   getPlayerById,
   upsertGameRating,
   getGameRatingByPlayer
 } = require("../db/repositories");
 const { signToken, verifyToken, extractBearerToken } = require("../auth/token");
 const { buildPoolSelection } = require("../domain/poolSelection");
+const {
+  buildMultiRoundPoolPlan,
+  buildPoolSelectionForRoundChunk
+} = require("../domain/poolRounds");
+const { resolveSessionRoundIndex, allowsGameRatings } = require("../domain/sessionState");
 const {
   enqueueGeneration,
   isGenerationInFlight,
@@ -65,9 +72,7 @@ router.get("/sessions/lookup", (req, res) => {
 });
 
 const ADVANCE_STATE_MAP = {
-  PUZZLE_A: "PUZZLE_B",
-  PUZZLE_B: "REVEAL",
-  REVEAL: "DONE"
+  PUZZLE_A: "PUZZLE_B"
 };
 
 function parseJson(value, fallback) {
@@ -316,10 +321,45 @@ router.post("/sessions/:id/lock", (req, res) => {
   }
 
   try {
-    const selection = buildPoolSelection({
+    const eligible = submittedPlayers.map((player) => player.id);
+    const rawMulti = req.body?.multi_pool_rounds;
+    const overPool = eligible.length > config.contributorPoolSize;
+    const useMulti =
+      rawMulti === undefined || rawMulti === null ? overPool : Boolean(rawMulti);
+
+    const plan = buildMultiRoundPoolPlan({
       sessionId,
-      eligiblePlayerIds: submittedPlayers.map((player) => player.id)
+      eligiblePlayerIds: eligible,
+      poolSize: config.contributorPoolSize,
+      minPoolPlayers: config.contributorPoolMinPlayers
     });
+    const reallyMulti = useMulti && plan.length > 1;
+
+    let selection;
+    if (reallyMulti) {
+      setSessionMultiRoundPlan({
+        sessionId,
+        enabled: true,
+        planRounds: plan,
+        totalRounds: plan.length
+      });
+      selection = buildPoolSelectionForRoundChunk({
+        sessionId,
+        roundIndex: 1,
+        chunkPlayerIds: plan[0]
+      });
+    } else {
+      setSessionMultiRoundPlan({
+        sessionId,
+        enabled: false,
+        planRounds: null,
+        totalRounds: 1
+      });
+      selection = buildPoolSelection({
+        sessionId,
+        eligiblePlayerIds: eligible
+      });
+    }
 
     upsertSessionPool({
       sessionId,
@@ -339,7 +379,9 @@ router.post("/sessions/:id/lock", (req, res) => {
       session_id: updatedSession.id,
       state: updatedSession.state,
       pool_size: selection.n,
-      contributor_guess_count: selection.k
+      contributor_guess_count: selection.k,
+      multi_pool_rounds: reallyMulti,
+      pool_round_total: reallyMulti ? plan.length : 1
     });
   } catch (error) {
     return makeErrorResponse(res, 409, error.message);
@@ -412,6 +454,78 @@ router.post("/sessions/:id/advance", (req, res) => {
     return makeErrorResponse(res, 404, "Session not found.");
   }
 
+  if (session.state === "PUZZLE_B") {
+    try {
+      const updatedSession = transitionSessionState({
+        sessionId,
+        nextState: "REVEAL"
+      });
+      return res.json({
+        session_id: updatedSession.id,
+        state: updatedSession.state
+      });
+    } catch (error) {
+      return makeErrorResponse(res, 409, error.message);
+    }
+  }
+
+  if (session.state === "REVEAL") {
+    const multi = Number(session.multi_pool_rounds) === 1;
+    const cur = Number(session.pool_round_current) || 1;
+    const tot = Number(session.pool_round_total) || 1;
+
+    if (multi && cur < tot) {
+      try {
+        bumpSessionPoolRound(sessionId);
+        const after = getSessionById(sessionId);
+        const plan = parseJson(after.pool_round_plan_json, []);
+        const nextRound = Number(after.pool_round_current) || 1;
+        const chunk = plan[nextRound - 1];
+        if (!Array.isArray(chunk) || chunk.length === 0) {
+          return makeErrorResponse(res, 409, "Pool plan is missing the next round.");
+        }
+        const selection = buildPoolSelectionForRoundChunk({
+          sessionId,
+          roundIndex: nextRound,
+          chunkPlayerIds: chunk
+        });
+        upsertSessionPool({
+          sessionId,
+          poolPlayerIds: selection.poolPlayerIds,
+          secretContributorIds: selection.secretContributorIds,
+          n: selection.n,
+          k: selection.k,
+          orderSeed: selection.seed
+        });
+        const updatedSession = transitionSessionState({
+          sessionId,
+          nextState: "GENERATING"
+        });
+        enqueueGeneration(sessionId);
+        return res.json({
+          session_id: updatedSession.id,
+          state: updatedSession.state,
+          next_action: "next_pool_round"
+        });
+      } catch (error) {
+        return makeErrorResponse(res, 409, error.message);
+      }
+    }
+
+    try {
+      const updatedSession = transitionSessionState({
+        sessionId,
+        nextState: "DONE"
+      });
+      return res.json({
+        session_id: updatedSession.id,
+        state: updatedSession.state
+      });
+    } catch (error) {
+      return makeErrorResponse(res, 409, error.message);
+    }
+  }
+
   const nextState = ADVANCE_STATE_MAP[session.state];
   if (!nextState) {
     return makeErrorResponse(
@@ -453,11 +567,13 @@ router.post("/sessions/:id/votes/a", (req, res) => {
   }
 
   const choice = req.body?.choice;
+  const roundIndex = resolveSessionRoundIndex(session);
   try {
     const vote = upsertVoteA({
       sessionId,
       playerId: auth.playerId,
-      choice
+      choice,
+      roundIndex
     });
 
     return res.json({
@@ -506,11 +622,13 @@ router.post("/sessions/:id/votes/b", (req, res) => {
     }
   }
 
+  const roundIndex = resolveSessionRoundIndex(session);
   try {
     const vote = upsertVoteB({
       sessionId,
       playerId: auth.playerId,
-      playerIds
+      playerIds,
+      roundIndex
     });
 
     return res.json({
@@ -535,11 +653,11 @@ router.post("/sessions/:id/ratings", (req, res) => {
     return makeErrorResponse(res, 404, "Session not found.");
   }
 
-  if (session.state !== "REVEAL" && session.state !== "DONE") {
+  if (!allowsGameRatings(session)) {
     return makeErrorResponse(
       res,
       409,
-      "Game ratings are only accepted during REVEAL or DONE."
+      "Game ratings are only open after the final reveal (or during thank-you)."
     );
   }
 
@@ -576,9 +694,10 @@ router.get("/sessions/:id/votes/summary", (req, res) => {
   }
 
   const allPlayers = getPlayersBySessionId(sessionId);
-  const votes = getVotesBySessionId(sessionId);
+  const roundIndex = resolveSessionRoundIndex(session);
+  const votes = getVotesBySessionAndRound(sessionId, roundIndex);
   const summary = buildVoteSummary(votes, allPlayers.length);
-  const puzzleRun = getPuzzleRunBySessionId(sessionId);
+  const puzzleRun = getPuzzleRunBySessionAndRound(sessionId, roundIndex);
 
   let scoring = { enabled: false };
   if (config.voteScoringEnabled) {
@@ -615,7 +734,8 @@ router.get("/sessions/:id", (req, res) => {
   const submittedPlayers = getSubmittedPlayersBySessionId(sessionId);
   const sessionPool = getSessionPoolBySessionId(sessionId);
   const generationFailure = getGenerationFailure(sessionId);
-  const puzzleRun = getPuzzleRunBySessionId(sessionId);
+  const roundIndex = resolveSessionRoundIndex(session);
+  const puzzleRun = getPuzzleRunBySessionAndRound(sessionId, roundIndex);
   const projector = buildFacilitatorProjectorPayload({
     sessionId,
     session,
@@ -637,10 +757,13 @@ router.get("/sessions/:id", (req, res) => {
     generation_in_flight: isGenerationInFlight(sessionId),
     generation_error: generationFailure,
     minimum_players_to_lock: config.minimumPlayersToLock,
+    contributor_pool_size: config.contributorPoolSize,
     puzzle: projector.puzzle,
     pool_roster: projector.pool_roster,
     reveal: projector.reveal,
-    vote_tallies: projector.vote_tallies
+    vote_tallies: projector.vote_tallies,
+    multi_round: projector.multi_round,
+    prior_rounds_roster: projector.prior_rounds_roster
   });
 });
 
@@ -656,7 +779,8 @@ router.get("/sessions/:id/player", (req, res) => {
     return makeErrorResponse(res, 404, "Session not found.");
   }
 
-  const puzzleRun = getPuzzleRunBySessionId(sessionId);
+  const roundIndex = resolveSessionRoundIndex(session);
+  const puzzleRun = getPuzzleRunBySessionAndRound(sessionId, roundIndex);
   const sessionPool = getSessionPoolBySessionId(sessionId);
   const allPlayersForProjection = getPlayersBySessionId(sessionId);
   const projector = buildFacilitatorProjectorPayload({
@@ -669,11 +793,12 @@ router.get("/sessions/:id/player", (req, res) => {
 
   const playerChoices = (projector.pool_roster || []).map((row) => ({
     player_id: row.player_id,
-    display_name: row.display_name
+    display_name: row.display_name,
+    facts: row.facts
   }));
 
   const self = getPlayerById(auth.playerId);
-  const voteRow = getVoteByPlayer(sessionId, auth.playerId);
+  const voteRow = getVoteByPlayer(sessionId, auth.playerId, roundIndex);
   const ratingRow = getGameRatingByPlayer(sessionId, auth.playerId);
 
   return res.json({
@@ -708,7 +833,9 @@ router.get("/sessions/:id/player", (req, res) => {
             },
             player_choices: playerChoices
           },
-    reveal: projector.reveal
+    reveal: projector.reveal,
+    prior_rounds_roster: projector.prior_rounds_roster,
+    multi_round: projector.multi_round
   });
 });
 
