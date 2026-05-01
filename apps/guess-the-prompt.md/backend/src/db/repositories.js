@@ -540,6 +540,67 @@ function getLatestFinalGenerationArtifactBySessionId(sessionId) {
   );
 }
 
+function upsertGameRating({ sessionId, playerId, rating }) {
+  if (!Number.isInteger(rating) || rating < 0 || rating > 10) {
+    throw new Error("rating must be an integer from 0 through 10.");
+  }
+
+  const db = getDatabase();
+  const timestamp = nowIso();
+
+  db.prepare(
+    `
+      INSERT INTO session_game_ratings (
+        id, session_id, player_id, rating, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT (session_id, player_id)
+      DO UPDATE SET
+        rating = excluded.rating,
+        updated_at = excluded.updated_at
+    `
+  ).run(randomUUID(), sessionId, playerId, rating, timestamp, timestamp);
+
+  return getGameRatingByPlayer(sessionId, playerId);
+}
+
+function getGameRatingByPlayer(sessionId, playerId) {
+  const db = getDatabase();
+  return (
+    db
+      .prepare(
+        "SELECT * FROM session_game_ratings WHERE session_id = ? AND player_id = ?"
+      )
+      .get(sessionId, playerId) || null
+  );
+}
+
+function getGameRatingHistogram(sessionId) {
+  const db = getDatabase();
+  const rows = db
+    .prepare(
+      `
+        SELECT rating, COUNT(*) AS c
+        FROM session_game_ratings
+        WHERE session_id = ?
+        GROUP BY rating
+      `
+    )
+    .all(sessionId);
+
+  const histogram = Array(11).fill(0);
+  let submissionCount = 0;
+  for (const row of rows) {
+    const bucket = row.rating;
+    const count = row.c;
+    if (bucket >= 0 && bucket <= 10 && Number.isInteger(bucket)) {
+      histogram[bucket] = count;
+      submissionCount += count;
+    }
+  }
+
+  return { histogram, submission_count: submissionCount };
+}
+
 module.exports = {
   createSession,
   getSessionById,
@@ -561,5 +622,8 @@ module.exports = {
   getVotesBySessionId,
   createGenerationArtifact,
   getGenerationArtifactById,
-  getLatestFinalGenerationArtifactBySessionId
+  getLatestFinalGenerationArtifactBySessionId,
+  upsertGameRating,
+  getGameRatingByPlayer,
+  getGameRatingHistogram
 };

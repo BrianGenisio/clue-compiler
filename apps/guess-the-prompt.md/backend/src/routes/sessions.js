@@ -17,7 +17,9 @@ const {
   upsertVoteB,
   getVotesBySessionId,
   getVoteByPlayer,
-  getPlayerById
+  getPlayerById,
+  upsertGameRating,
+  getGameRatingByPlayer
 } = require("../db/repositories");
 const { signToken, verifyToken, extractBearerToken } = require("../auth/token");
 const { buildPoolSelection } = require("../domain/poolSelection");
@@ -521,6 +523,46 @@ router.post("/sessions/:id/votes/b", (req, res) => {
   }
 });
 
+router.post("/sessions/:id/ratings", (req, res) => {
+  const sessionId = req.params.id;
+  const auth = ensurePlayer(req, res, sessionId);
+  if (!auth) {
+    return;
+  }
+
+  const session = getSessionById(sessionId);
+  if (!session) {
+    return makeErrorResponse(res, 404, "Session not found.");
+  }
+
+  if (session.state !== "REVEAL" && session.state !== "DONE") {
+    return makeErrorResponse(
+      res,
+      409,
+      "Game ratings are only accepted during REVEAL or DONE."
+    );
+  }
+
+  const raw = req.body?.rating;
+  const rating = typeof raw === "string" && /^\d+$/.test(raw) ? Number(raw) : raw;
+
+  try {
+    const row = upsertGameRating({
+      sessionId,
+      playerId: auth.playerId,
+      rating
+    });
+
+    return res.json({
+      session_id: sessionId,
+      rating: row.rating,
+      updated_at: row.updated_at
+    });
+  } catch (error) {
+    return makeErrorResponse(res, 400, error.message);
+  }
+});
+
 router.get("/sessions/:id/votes/summary", (req, res) => {
   const sessionId = req.params.id;
   const auth = ensureFacilitator(req, res, sessionId);
@@ -632,10 +674,12 @@ router.get("/sessions/:id/player", (req, res) => {
 
   const self = getPlayerById(auth.playerId);
   const voteRow = getVoteByPlayer(sessionId, auth.playerId);
+  const ratingRow = getGameRatingByPlayer(sessionId, auth.playerId);
 
   return res.json({
     session_id: session.id,
     state: session.state,
+    my_game_rating: ratingRow?.rating ?? null,
     me: self
       ? {
           player_id: self.id,

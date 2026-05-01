@@ -114,6 +114,23 @@ const migrations = [
     sql: `
       ALTER TABLE sessions ADD COLUMN test_mode INTEGER NOT NULL DEFAULT 0;
     `
+  },
+  {
+    id: "004_session_game_ratings",
+    sql: `
+      CREATE TABLE IF NOT EXISTS session_game_ratings (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+        rating INTEGER NOT NULL CHECK (rating >= 0 AND rating <= 10),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE (session_id, player_id)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_session_game_ratings_session_id
+        ON session_game_ratings(session_id);
+    `
   }
 ];
 

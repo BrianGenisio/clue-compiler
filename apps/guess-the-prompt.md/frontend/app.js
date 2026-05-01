@@ -19,7 +19,11 @@ let lastPlayerPollSignature = null;
 function getPlayerPollSignature(data) {
   const paras = data.puzzle?.paragraphs;
   const puzzleReady = Boolean(paras && paras.A != null);
-  return `${data.state}|${puzzleReady ? "p" : "n"}`;
+  const ratingKey =
+    data.my_game_rating === null || data.my_game_rating === undefined
+      ? ""
+      : String(data.my_game_rating);
+  return `${data.state}|${puzzleReady ? "p" : "n"}|r:${ratingKey}`;
 }
 
 function normalizeSessionState(raw) {
@@ -497,6 +501,32 @@ function renderVoteSidebar(tallies, poolRoster = []) {
 
   const part = tallies.participation || {};
 
+  const rh = tallies.rating_histogram;
+  let ratingBlock = "";
+  if (
+    Array.isArray(rh) &&
+    rh.length === 11 &&
+    typeof tallies.rating_submission_count === "number"
+  ) {
+    const maxR = Math.max(1, ...rh);
+    const ratingRows = rh
+      .map((count, score) => {
+        const pct = Math.round((count / maxR) * 100);
+        return `
+        <div class="hist-row hist-row--rating">
+          <span class="hist-label">${score}</span>
+          <div class="hist-bar-wrap"><div class="hist-bar hist-bar--rating" style="width:${pct}%"></div></div>
+          <span class="hist-count">${count}</span>
+        </div>`;
+      })
+      .join("");
+    ratingBlock = `
+      <h3 style="margin-top:1.25rem">Game ratings</h3>
+      <p style="margin:0 0 0.5rem;color:var(--muted);font-size:0.8rem;line-height:1.35;">Anonymous — counts only, no names.</p>
+      ${ratingRows}
+      <p style="margin-top:0.5rem;color:var(--muted);font-size:0.8rem;">${tallies.rating_submission_count} response(s)</p>`;
+  }
+
   return `
     <aside class="vote-sidebar">
       <h3>Live votes (P2)</h3>
@@ -506,6 +536,7 @@ function renderVoteSidebar(tallies, poolRoster = []) {
       <p style="margin-top:0.75rem;color:var(--muted);font-size:0.8rem;">
         A: ${part.puzzle_a_submissions ?? 0} / ${part.total_players ?? "?"} · B: ${part.puzzle_b_submissions ?? 0}
       </p>
+      ${ratingBlock}
     </aside>
   `;
 }
@@ -998,7 +1029,7 @@ async function renderPlayerSession(sessionId) {
         return;
       }
       lastPlayerPollSignature = sig;
-      renderPlayerShell(sessionId, data, token);
+      renderPlayerShell(sessionId, data, token, load);
     } catch (e) {
       lastPlayerPollSignature = null;
       render(`
@@ -1054,7 +1085,7 @@ function renderPlayerJoinForm(sessionId) {
   });
 }
 
-function renderPlayerShell(sessionId, data, token) {
+function renderPlayerShell(sessionId, data, token, reloadPlayer) {
   const state = data.state;
   const main =
     state === "LOBBY"
@@ -1081,7 +1112,7 @@ function renderPlayerShell(sessionId, data, token) {
     </div>
   `);
 
-  wirePlayerHandlers(sessionId, data, token);
+  wirePlayerHandlers(sessionId, data, token, reloadPlayer);
 }
 
 function renderPlayerLobby(data) {
@@ -1219,6 +1250,37 @@ function renderPlayerPuzzleB(data) {
       <div class="player-para-list">${paras}</div>
     </details>
   `;
+}
+
+function renderPlayerGameRatingBlock(data) {
+  const state = data.state;
+  if (state !== "REVEAL" && state !== "DONE") {
+    return "";
+  }
+
+  const cur = data.my_game_rating;
+  const chips = Array.from({ length: 11 }, (_, i) => {
+    const selected = cur === i;
+    return `<button type="button" class="game-rating-btn touch-target${
+      selected ? " is-selected" : ""
+    }" data-rating="${i}" aria-pressed="${selected}">${i}</button>`;
+  }).join("");
+
+  const intro =
+    cur != null
+      ? `<p class="player-hint">You chose <strong>${escapeHtml(
+          String(cur)
+        )}</strong> / 10. Tap another number to update — still anonymous.</p>`
+      : `<p class="player-hint">Anonymous: the projector only shows totals, not who picked what.</p>`;
+
+  return `
+    <section class="player-game-rating" aria-labelledby="game-rating-title">
+      <h2 id="game-rating-title" class="player-reveal-h2">Rate the game</h2>
+      ${intro}
+      <p class="player-game-rating-scale">0 = not for me · 10 = loved it</p>
+      <div class="game-rating-chips" role="group" aria-label="Rate from zero to ten">${chips}</div>
+      <p id="game-rating-status" class="player-save-status" aria-live="polite"></p>
+    </section>`;
 }
 
 function renderPlayerVoteRecap(data) {
@@ -1392,6 +1454,7 @@ function renderPlayerReveal(data) {
 
   return `
     <h1 class="player-title">Reveal</h1>
+    ${renderPlayerGameRatingBlock(data)}
     ${recap}
     <p class="reveal-big">${escapeHtml(rev.real_label)} was the real paragraph.</p>
     <div class="player-para player-reveal-real">${escapeHtml(realText)}</div>
@@ -1414,13 +1477,14 @@ function renderPlayerDone(data) {
   const recap = renderPlayerVoteRecap(data);
   return `
     <h1 class="player-title">Thanks for playing</h1>
+    ${renderPlayerGameRatingBlock(data)}
     ${recap}
     <p class="player-hint">You can close this tab.</p>
     <p><a class="btn touch-target" href="#/play">Join another session</a></p>
   `;
 }
 
-function wirePlayerHandlers(sessionId, data, token) {
+function wirePlayerHandlers(sessionId, data, token, reloadPlayer) {
   ["fact-a", "fact-b", "fact-c"].forEach((id) => {
     const el = $(id);
     if (!el) {
@@ -1554,6 +1618,37 @@ function wirePlayerHandlers(sessionId, data, token) {
         });
         if (status) {
           status.textContent = "Vote saved. You can still change until the facilitator advances.";
+        }
+      } catch (e) {
+        if (status) {
+          status.textContent = "";
+        }
+        alert(e.message);
+      }
+    });
+  });
+
+  document.querySelectorAll(".game-rating-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const rating = Number(btn.getAttribute("data-rating"));
+      const status = $("game-rating-status");
+      if (!Number.isInteger(rating) || rating < 0 || rating > 10) {
+        return;
+      }
+      if (status) {
+        status.textContent = "Sending…";
+      }
+      try {
+        await api(`/sessions/${sessionId}/ratings`, {
+          method: "POST",
+          token,
+          body: { rating }
+        });
+        if (status) {
+          status.textContent = "Saved — thanks.";
+        }
+        if (typeof reloadPlayer === "function") {
+          await reloadPlayer();
         }
       } catch (e) {
         if (status) {

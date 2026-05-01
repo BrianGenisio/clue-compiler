@@ -1,7 +1,8 @@
 const {
   getPlayersByIds,
   getVotesBySessionId,
-  getLatestFinalGenerationArtifactBySessionId
+  getLatestFinalGenerationArtifactBySessionId,
+  getGameRatingHistogram
 } = require("../db/repositories");
 const { buildVoteSummary } = require("./voteSummary");
 
@@ -216,6 +217,12 @@ function buildFacilitatorProjectorPayload({
       puzzle_b_top_combos: summary.puzzle_b_top_combos.slice(0, 12),
       participation: summary.participation
     };
+    if (session.state === "REVEAL" || session.state === "DONE") {
+      const { histogram, submission_count: ratingSubmissionCount } =
+        getGameRatingHistogram(sessionId);
+      vote_tallies.rating_histogram = histogram;
+      vote_tallies.rating_submission_count = ratingSubmissionCount;
+    }
   }
 
   return {

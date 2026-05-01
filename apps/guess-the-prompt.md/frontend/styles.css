@@ -685,6 +685,18 @@ a {
   color: var(--muted);
 }
 
+.hist-row--rating .hist-label {
+  min-width: 1.65rem;
+  width: auto;
+  text-align: right;
+  font-size: 0.8rem;
+}
+
+.hist-bar--rating {
+  background: var(--success);
+  opacity: 0.9;
+}
+
 .combo-list {
   list-style: none;
   padding: 0;
@@ -1067,6 +1079,50 @@ a {
   font-weight: 700;
   margin: 0 0 1rem;
   color: var(--success);
+}
+
+.player-game-rating {
+  margin-bottom: 1.25rem;
+  padding: 1rem 1rem 1.1rem;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.player-game-rating .player-reveal-h2 {
+  margin-top: 0;
+}
+
+.player-game-rating-scale {
+  margin: 0 0 0.65rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.game-rating-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 0.35rem;
+}
+
+.game-rating-btn {
+  min-width: 2.35rem;
+  padding: 0.45rem 0.35rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.95rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.game-rating-btn.is-selected {
+  border-color: var(--accent);
+  background: rgba(91, 159, 212, 0.22);
+  box-shadow: 0 0 0 1px rgba(91, 159, 212, 0.35);
 }
 
 .player-reveal-h2 {

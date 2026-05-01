@@ -118,6 +118,7 @@ Endpoints:
 
 - `POST /sessions/:id/votes/a` — body `{ "choice": "A"|"B"|"C"|"D" }` (player token; only in `PUZZLE_A`)
 - `POST /sessions/:id/votes/b` — body `{ "player_ids": [uuid, uuid, uuid] }` (player token; only in `PUZZLE_B`; ids must be in the locked contributor pool)
+- `POST /sessions/:id/ratings` — body `{ "rating": 0..10 }` (integer; player token; only in **`REVEAL`** or **`DONE`**). One row per player; resubmitting overwrites. Stored for aggregation only — facilitator APIs expose **histograms**, not per-player ratings.
 - `GET /sessions/:id/votes/summary` — facilitator token; returns A–D histogram, top B-vote combinations, and participation counts
 
 Votes are idempotent per player: updating the same field overwrites the previous value for that phase.
@@ -168,11 +169,11 @@ The static app drives the full onsite projector flow (P0–P2 below). Open the a
 
 | ID | Behavior |
 |----|-----------|
-| **U-11** | **Live vote tallies** sidebar when the API returns `vote_tallies` (histogram A–D, top B combos, participation) |
+| **U-11** | **Live vote tallies** sidebar when the API returns `vote_tallies` (histogram A–D, top B combos, participation; in **`REVEAL` / `DONE`** also **anonymous game ratings** 0–10 as a second histogram) |
 
 ### Facilitator API extras
 
-`GET /sessions/:id` includes: `minimum_players_to_lock`, `puzzle` (paragraphs; **`real_label` only in `REVEAL` / `DONE`**), `pool_roster`, `reveal` (in `REVEAL` / `DONE`; includes **`pool_non_contributors`**, **`guess_leaders`** — who got A, B, or both right from stored votes), `vote_tallies` (from `PUZZLE_A` onward), `generation_error`.
+`GET /sessions/:id` includes: `minimum_players_to_lock`, `puzzle` (paragraphs; **`real_label` only in `REVEAL` / `DONE`**), `pool_roster`, `reveal` (in `REVEAL` / `DONE`; includes **`pool_non_contributors`**, **`guess_leaders`** — who got A, B, or both right from stored votes), `vote_tallies` (from `PUZZLE_A` onward; in **`REVEAL` / `DONE`** adds **`rating_histogram`** — length-11 array of counts for scores 0–10 — and **`rating_submission_count`**), `generation_error`.
 
 ## Player UI (Step 8)
 
@@ -189,7 +190,7 @@ Players open **`#/play`**, enter the **session code** (same as facilitator heade
 
 - `GET /sessions/lookup?code=` — resolve code to `session_id` (no auth)
 - `POST /sessions/:id/join` — `{ display_name? }` → `player_id`, `player_token`
-- `GET /sessions/:id/player` — bearer player token; `me`, `my_votes`, `puzzle`, `reveal` (in **REVEAL** / **DONE**, same shape as facilitator: contributors, decoys, `pool_non_contributors`, real paragraph text)
+- `GET /sessions/:id/player` — bearer player token; `me`, `my_votes`, **`my_game_rating`** (null or 0–10 after they rate), `puzzle`, `reveal` (in **REVEAL** / **DONE**, same shape as facilitator: contributors, decoys, `pool_non_contributors`, real paragraph text)
 - `PATCH /sessions/:id/players/me` — save facts (`fact_a`, `fact_b`, `fact_c`); validation errors in `field_errors`
 - `POST /sessions/:id/votes/a` — `{ choice: "A"|…|"D" }` in `PUZZLE_A` (votes can be changed until advance)
 - `POST /sessions/:id/votes/b` — `{ player_ids: [uuid×3] }` in `PUZZLE_B`
